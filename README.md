@@ -1,18 +1,21 @@
 # Eddy Carbon Phase 1
 
-## Work-in-progress
+## Purpose
 
-Building tools to analyze data from ASVs (Autonomous Surface Vehicles) together with satellite data to compute
-Carbon Dioxide Removal Rate (CDDR) using the Atmospheric CO₂ Perimeter Flux (ACPF)
-method described in:
+Analyze data from ocean ASVs (Autonomous Surface Vehicles) and satellite data to compute
+Carbon Dioxide Removal Rate (CDDR).
+
+## Method
+
+The Atmospheric CO₂ Perimeter Flux (ACPF) method described in:
 
 * [Measuring large-scale mCDR using a novel Atmospheric CO₂ Perimeter Flux (ACPF) method](https://www.frontiersin.org/journals/climate/articles/10.3389/fclim.2026.1941538/full#fig1)  
   ![ACPF diagram](doc/ACPF%20diagram%20310px.jpeg)
-* [Localized ocean fertilization is not OIF....It’s vastly better](https://climaterestoration.substack.com/p/localized-ocean-fertilization-is) -- some of the evidence for the hypothesis that fertilizing downwelling eddies can remove Gt levels of CO₂
-* [How Safe is Ocean Fertilization?](https://climaterestoration.substack.com/p/how-safe-is-ocean-fertilization)
 
 ## Background
 
+* [Localized ocean fertilization is not OIF....It’s vastly better](https://climaterestoration.substack.com/p/localized-ocean-fertilization-is) -- some of the evidence for the hypothesis that fertilizing downwelling eddies can remove Gt levels of CO₂
+* [How Safe is Ocean Fertilization?](https://climaterestoration.substack.com/p/how-safe-is-ocean-fertilization)
 * [OSHEN C-Star ASVs](https://www.oshendata.com/)  
   ![C-Star on the ocean](doc/c-star%20on%20the%20ocean.jpg)
   ![C-Stars in a raft](doc/c-stars%20in%20a%20raft.jpg)
