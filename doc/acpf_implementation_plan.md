@@ -45,16 +45,21 @@ Every architectural choice agreed upon during the design interview:
 > Per [GEMINI.md](file:///Users/jerry/dev/EddyP1/GEMINI.md): keep [__init__.py](file:///Users/jerry/dev/EddyP1/src/perimeter_flux/__init__.py) empty (import directly from submodules), leave [geometry.py](file:///Users/jerry/dev/EddyP1/src/perimeter_flux/geometry.py) and [test_geometry.py](file:///Users/jerry/dev/EddyP1/tests/perimeter_flux/test_geometry.py) untouched for now, and write tests before implementation code for every module.
 
 ### 2.1 Environment & Dependencies
+
 #### [MODIFY] [pyproject.toml](file:///Users/jerry/dev/EddyP1/pyproject.toml)
+
 - Add `numpy` and `scipy` via `uv add numpy scipy` (updates `pyproject.toml` and `uv.lock`).
 
 ### 2.2 Persistent Math Spec
+
 #### [CREATED] [acpf_math.md](file:///Users/jerry/dev/EddyP1/doc/acpf_math.md)
+
 - Already written with collision-free notation (`T_air`, `Δt`, `τ_win`, `H_MBL`, `H_scale`, `H_eff`, `R_gas`, `R_d`, `R_enu`, `r_const`, `ν(φ)`, `Φ_lat`, `Φ_stor`, `Φ_net`, `ψ_lat`, `ψ_net`), complete glossary tables, stage equations, and deferred small-effects list.
 
 ### 2.3 Five Lean Core Modules (`src/perimeter_flux/`)
 
 #### [NEW] `src/perimeter_flux/config.py`
+
 - Named constants: `DEFAULT_TIME_INTERVAL = timedelta(hours=1)`, WGS 84 constants (`WGS84_SEMI_MAJOR_M`, `WGS84_FLATTENING`, `WGS84_E2`), CODATA/NIST atmospheric constants (`UNIVERSAL_GAS_CONSTANT`, `MOLAR_MASS_CO2_KG`, `MOLAR_MASS_DRY_AIR_KG`, `DRY_AIR_GAS_CONSTANT`, `STANDARD_GRAVITY`, `KG_PER_S_TO_T_PER_HR`, `DEFAULT_T_AIR_K = 293.15`, `DEFAULT_P_ATM_PA = 101_325.0`), and default QA thresholds.
 - Enums:
   - `InterpolationMethod(StrEnum)`: `LINEAR`, `PCHIP`, `AKIMA`.
@@ -63,6 +68,7 @@ Every architectural choice agreed upon during the design interview:
 - Frozen dataclass `ACPFConfig` with `__post_init__` validation of positive intervals and threshold bounds.
 
 #### [NEW] `src/perimeter_flux/geodesy.py`
+
 - Pure NumPy vectorized geodetic transforms (inline equations + glossary block mirroring Section 3 of [acpf_math.md](file:///Users/jerry/dev/EddyP1/doc/acpf_math.md)):
   - `latlon_to_ecef(lat_deg, lon_deg) -> NDArray[np.float64]` (shape `(N, 3)` in meters).
   - `ecef_to_latlon(xyz_m) -> tuple[NDArray[np.float64], NDArray[np.float64]]` (Bowring / 2-step Newton-Raphson inverse, accurate to $< 10^{-12}\text{ deg}$).
@@ -71,6 +77,7 @@ Every architectural choice agreed upon during the design interview:
   - `project_latlon_to_local_en(lat_deg, lon_deg)` convenience wrapper returning `(xy_m, origin_lat_deg, origin_lon_deg)`.
 
 #### [NEW] `src/perimeter_flux/resample.py`
+
 - Stage 1 asynchronous telemetry alignment (inline equations + glossary block mirroring Section 4 of [acpf_math.md](file:///Users/jerry/dev/EddyP1/doc/acpf_math.md)):
   - `build_interpolator(t_sec, values, method: InterpolationMethod)` returning a SciPy piecewise polynomial/spline with `.integrate(a, b)` (`make_interp_spline(..., k=1)`, `PchipInterpolator(..., extrapolate=False)`, `Akima1DInterpolator(..., extrapolate=False)` with graceful fallback when $< 5$ points).
   - `interval_average_channel(t_obs_sec, values, period_starts_sec, dt_sec, method, max_gap_sec) -> NDArray[np.float64]` with duplicate-timestamp averaging, no-extrapolation mask, and gap guard.
@@ -78,6 +85,7 @@ Every architectural choice agreed upon during the design interview:
   - `resample_met_series(met_df: pl.DataFrame, period_starts: pl.Series, config: ACPFConfig) -> pl.DataFrame` aligning `mblh_m`, optional `t_air_k`, `p_atm_pa`, `u_wind_ext`, `v_wind_ext`.
 
 #### [NEW] `src/perimeter_flux/flux.py`
+
 - Stage 2 stateless per-period flux kernel (inline equations + glossary block mirroring Section 5 of [acpf_math.md](file:///Users/jerry/dev/EddyP1/doc/acpf_math.md)):
   - Frozen dataclasses: `ASVObservation` (single-period per-ASV state for direct Stage 2 calls/tests), `EdgeFluxDetail` (per-edge geometry, outward unit normal, wind dot normal, mean $\text{CO} _ 2$, outward flux), and `PeriodFluxResult` (scalar flux, areal flux, geometry metrics, diagnostics, `ErrorBar`, and `edges: tuple[EdgeFluxDetail, ...]`).
   - `effective_mblh_m(mblh_m, t_air_k) -> float` and `co2_mass_per_ppm_kg_m3(t_air_k, p_atm_pa) -> float`.
@@ -88,6 +96,7 @@ Every architectural choice agreed upon during the design interview:
     - Computes outward unit normals, raw local wind divergence $D _ w$, `WindMode` edge winds, $c _ {\text{ref}}$-subtracted per-edge fluxes $\Phi _ {\text{edge},e}$, net lateral CDRR $\Phi _ {\text{lat}}$, and areal density $\psi _ {\text{lat}}$.
 
 #### [NEW] `src/perimeter_flux/pipeline.py`
+
 - Stage 3 multi-period Polars orchestrator (inline equations + glossary block mirroring Section 6 of [acpf_math.md](file:///Users/jerry/dev/EddyP1/doc/acpf_math.md)):
   - Frozen dataclass `ACPFResult(hourly: pl.DataFrame, edges: pl.DataFrame, aligned_asvs: pl.DataFrame)` so flat Altair-ready hourly tables, per-edge polygon tables, and aligned per-ASV dual-sensor tables are all directly available to notebooks and downstream pipelines.
   - `compute_acpf(asv_telemetry: pl.DataFrame, met_series: pl.DataFrame, *, config: ACPFConfig = ..., period_starts: pl.Series | None = None) -> ACPFResult`:
@@ -98,7 +107,9 @@ Every architectural choice agreed upon during the design interview:
   - `summarize_window(hourly_df: pl.DataFrame, window_duration: timedelta, *, max_error_bar: ErrorBar = ErrorBar.UNSTABLE_WIND_OR_MBLH) -> pl.DataFrame` for multi-period $\tau _ {\text{win}}$ rolling/fixed summaries.
 
 ### 2.4 Synthetic ASV Scenario Data Generator
+
 #### [NEW] `src/perimeter_flux/synthetic.py`
+
 - Generates realistic asynchronous and synchronous multi-ASV datasets named **`"Oshen1"`, `"Oshen2"`, ..., `"Oshen6"`** around an Acapulco-scale ocean eddy (~200 km diameter, ~13.4°N, 101.7°W, matching [6_points_around_acapulco_eddy.csv](file:///Users/jerry/dev/EddyP1/test_data/6_points_around_acapulco_eddy.csv)), returning `(asv_telemetry_df, met_df, ground_truth_metadata)`:
   1. `steady_drawdown`: Known analytical linear spatial $\text{CO} _ 2$ gradient + steady uniform wind + constant $H _ {\text{MBL}}$ → exact ground-truth $\Phi _ {\text{lat}} = \Phi _ {\text{net}}$ (great for both TDD and visual baseline!).
   2. `async_sailboat_motion`: Asynchronous irregular timestamps (e.g., 5–12 min jitter per ASV), high-frequency Oshen sailboat turning/bobbing wind noise, and optional slow current-following orbital drift around the eddy.
@@ -109,7 +120,9 @@ Every architectural choice agreed upon during the design interview:
   7. `combined_showcase`: A 48-hour multi-phase mission combining steady drawdown, a passing synoptic front, a wind/MBLH shift, an `Oshen3` dual-sensor drift event, and a brief 2-ASV outage for rich Marimo exploration.
 
 ### 2.5 Initial Tested Marimo ACPF Visualization Notebook
+
 #### [NEW] `acpf_exploration.py`
+
 - Interactive Marimo notebook (matching root-level [wind_exploration.py](file:///Users/jerry/dev/EddyP1/wind_exploration.py)) with pure, reusable Altair chart-builder functions (so visualization code is unit-tested via pytest per [GEMINI.md](file:///Users/jerry/dev/EddyP1/GEMINI.md) with zero logic duplication):
   1. **Interactive Controls**: Scenario selector (`combined_showcase`, `steady_drawdown`, `synoptic_front_storage`, `dual_co2_sensor_fault`, `async_sailboat_motion`, etc.), `InterpolationMethod` (`linear` / `pchip` / `akima`), `WindMode` (`uniform_mean` / `per_asv`), `ACPFConfig` QA sliders (for $\delta _ {\text{CO} _ 2,\max}$, $r _ {\text{const,min}}$, $\Delta\theta _ {w,\max}$, $\eta _ {H,\max}$), rolling window $\tau _ {\text{win}}$ selector, and selected-hour slider.
   2. **Hourly CDRR & `ErrorBar` Overview**: Time-series chart of $\Phi _ {\text{lat}}$ and $\Phi _ {\text{net}}$ with color/shape encoding for the ordered `ErrorBar` enum, plus summary KPIs (mean CDRR across stable periods, ground-truth comparison when available).
@@ -122,12 +135,14 @@ Every architectural choice agreed upon during the design interview:
 ## 3. Polars Data Contracts
 
 ### 3.1 Input Schemas
+
 - **`asv_telemetry` (`pl.DataFrame`)**:
   `asv_id: pl.String`, `timestamp: pl.Datetime("us", "UTC")`, `latitude: pl.Float64`, `longitude: pl.Float64`, `co2_1: pl.Float64` (nullable), `co2_2: pl.Float64` (nullable), `u_wind: pl.Float64`, `v_wind: pl.Float64`.
 - **`met_series` (`pl.DataFrame`)**:
   `timestamp: pl.Datetime("us", "UTC")`, `mblh_m: pl.Float64`, plus optional `t_air_k: pl.Float64`, `p_atm_pa: pl.Float64`, `u_wind_ext: pl.Float64`, `v_wind_ext: pl.Float64`.
 
 ### 3.2 Output Schemas (`ACPFResult`)
+
 - **`hourly` (`pl.DataFrame`, flat & Altair-ready)**:
   - Time & Flux: `period_start`, `lateral_cdrr_tco2_hr`, `storage_flux_tco2_hr`, `storage_adjusted_cdrr_tco2_hr`, `lateral_cdrr_tco2_km2_hr`, `storage_adjusted_cdrr_tco2_km2_hr`.
   - Quality: `error_bar: pl.Enum(ErrorBar)`.
@@ -176,10 +191,12 @@ Each phase writes the `pytest` tests **first** (verifying they fail for the righ
 ## 5. Verification Plan
 
 ### Automated Verification
+
 - Run `uv run pytest` and verify all existing tests in [test_geometry.py](file:///Users/jerry/dev/EddyP1/tests/perimeter_flux/test_geometry.py) (49 tests) plus all new test suites (`test_config.py`, `test_geodesy.py`, `test_resample.py`, `test_flux.py`, `test_pipeline.py`, `test_synthetic.py`, `test_acpf_exploration.py`) pass with zero warnings or skipped tests.
 - Run `uv run marimo check acpf_exploration.py` to verify Marimo cell graph integrity and zero undefined/circular cell references.
 
 ### Manual Interactive Verification
+
 - Launch `uv run marimo run acpf_exploration.py` (or `marimo edit`) to visually inspect:
   - Polygon vertex order starting at `"Oshen1"`, CCW outward normals pointing away from the centroid, and inflow/outflow edge color symmetry.
   - Synoptic front cancellation where storage flux offsets the transient lateral spike.

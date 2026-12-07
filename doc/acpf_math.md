@@ -450,6 +450,7 @@ D _ w = \sum _ {e=0}^{N _ {\text{hull}}-1} (\mathbf{w} _ {e,\text{local}} \cdot 
 $$
 
 The effective edge wind $\mathbf{w} _ e$ used in the flux integral depends on `WindMode`:
+
 - `UNIFORM_MEAN` (default): $\mathbf{w} _ e = \bar{\mathbf{w}} _ k = \frac{1}{N _ {\text{tot}}}\sum _ {i=0}^{N _ {\text{tot}}-1} \mathbf{w} _ i$. By the geometric closure identity, $\sum _ e (\bar{\mathbf{w}} _ k \cdot \hat{\mathbf{n}} _ e) L _ e = 0$ identically, completely eliminating anemometer divergence error on the $\sim 420\text{ ppm}$ background.
 - `EXTERNAL`: $\mathbf{w} _ e = \mathbf{w} _ {\text{ext},k}$ (e.g., satellite or reanalysis boundary-layer wind; also strictly zero divergence).
 - `PER_ASV`: $\mathbf{w} _ e = \mathbf{w} _ {e,\text{local}}$ (retains spatial wind shear across the eddy; relies on $c _ {\text{ref}}$ subtraction below to suppress the $c _ {\text{ref}} D _ w$ background-divergence error).
@@ -527,11 +528,13 @@ $$
 $$
 
 When a synoptic front raises background $\text{CO} _ 2$ entering the upwind boundary (yielding $\Phi _ {\text{lat}} > 0$ transiently), $\Delta \bar{c} _ {\text{box}}/\Delta t > 0$ yields $\Phi _ {\text{stor}} < 0$, offsetting the transient lateral spike.
+
 - *Active-subset sensitivity note*: Because $\bar{c} _ {\text{box},k}$ currently averages over whichever $N _ {\text{tot},k}$ ASVs are valid in period $k$, an ASV dropping out or returning between $k - 1$ and $k + 1$ can shift $\bar{c} _ {\text{box}}$ via spatial gradient aliasing (tracked in Section 7.1 for common-subset differencing and Voronoi area weighting).
 
 ### 6.2 Multi-Period Trailing-Window Aggregation $(\tau _ {\text{win}})$
 
 For each period timestamp $t _ k$, `summarize_window` evaluates the trailing half-open window $(t _ k - \tau _ {\text{win}},\thinspace t _ k]$ against a chosen maximum severity threshold $E _ {\max}$ (`max_error_bar`, default `ErrorBar.UNSTABLE_WIND_OR_MBLH`). Define two index subsets within $(t _ k - \tau _ {\text{win}},\thinspace t _ k]$:
+
 - $\mathcal{K} _ {\text{valid}} = \lbrace m : \text{error\_bar} _ m \le E _ {\max} \text{ and } \Phi _ {\text{lat},m} \text{ finite} \rbrace$ (reported as `n_periods_valid`).
 - $\mathcal{K} _ {\text{net}} = \lbrace m \in \mathcal{K} _ {\text{valid}} : \Phi _ {\text{stor},m} \text{ finite} \rbrace \subseteq \mathcal{K} _ {\text{valid}}$ (excludes isolated single valid periods where $\Phi _ {\text{stor},m}$ is `NaN`).
 
@@ -606,17 +609,24 @@ Items below catalog **post-collection mathematical and algorithmic refinements**
    $$
 
    At $T _ {\text{air}} = 293.15\text{ K}$ and $H _ {\text{MBL}} = 1000\text{ m}$ (with $c _ {p,d} / R _ d \approx 3.50$), $H _ {\text{eff,adiab}} \approx 960.0\text{ m}$ versus isothermal $H _ {\text{eff}} \approx 943.9\text{ m}$ (an isothermal underestimate of $\approx 1.7$%, scaling linearly with $H _ {\text{MBL}}$).
+
 2. **Water-vapor column density dilution — WPL / virtual temperature adjustment (1–3%)**:
    Once sample gas is dried so $c _ i$ is true dry-air mole fraction, replacing total pressure $P _ {\text{atm}}$ with dry-air partial pressure $P _ d = P _ {\text{atm}} - e _ v$ in $\kappa _ {\text{CO} _ 2}$ (and using virtual temperature $T _ v$ in $H _ {\text{scale}}$) reduces column dry-air density by $e _ v / P _ {\text{atm}} \approx 1\text{–}3$% in warm marine boundary layers.
+
 3. **Moving-boundary Reynolds transport velocity subtraction (1–5% for drifting buoys in light winds; < 1% when station-keeping)**:
    For a deforming polygon whose edges drift horizontally at velocity $\mathbf{w} _ {\text{asv},e}$ (computed by projecting $\mathbf{X} _ {\text{sea},k-1}$ and $\mathbf{X} _ {\text{sea},k}$ into a shared midpoint ENU frame), Reynolds Transport Theorem replaces $\mathbf{w} _ e \cdot \hat{\mathbf{n}} _ e$ with relative boundary-normal flow $(\mathbf{w} _ e - \mathbf{w} _ {\text{asv},e}) \cdot \hat{\mathbf{n}} _ e$.
+
 4. **Sub-hourly flux covariance $\overline{\mathbf{w}' c'}$ & lateral turbulent eddy diffusion (1–3%)**:
    Stage 1 averages $\mathbf{w}(t)$ and $c(t)$ independently over $\Delta t = 1\text{ hr}$, omitting intra-hour correlated fluctuations $\frac{1}{\Delta t}\int (\mathbf{w} - \bar{\mathbf{w}})(c - \bar{c})\thinspace dt$ and Fickian horizontal turbulent transport $-\oint K _ h (\nabla c \cdot \hat{\mathbf{n}})\thinspace dl$ (small when $\mathrm{Pe} = s _ {\text{poly}} D _ {\text{eddy}} / K _ h \gg 1$).
+
 5. **Time-varying air-column mass in the storage product rule (0.5–2%)**:
    Differentiating total column $\text{CO} _ 2$ mass alongside dry-air continuity introduces secondary terms proportional to $(\bar{c} _ {\text{box}} - c _ {\text{ref}})\thinspace \partial(P _ {\text{atm}} H _ {\text{eff}} / T _ {\text{air}})/\partial t$ during rapid barometric or boundary-layer transitions.
+
 6. **Horizontal synoptic gradients of $P _ {\text{atm}}$ and $T _ {\text{air}}$ across $200\text{ km}$ (0.2–1.0%) & gap-segmented cubic splines**:
    Geostrophic balance at $10\text{ m}\thinspace \text{s}^{-1}$ wind implies $\Delta P _ {\text{atm}} \approx 150\text{–}200\text{ Pa}$ (~0.17%) and SST fronts induce $\Delta T _ {\text{air}} \sim 1\text{–}3\text{ K}$ (~0.3–1.0%) across $200\text{ km}$. In Stage 1, splitting `PCHIP` / `AKIMA` spline fits at $> \Delta t _ {\text{gap,max}}$ outages removes minor across-gap slope coupling at segment endpoints.
+
 7. **Latitude- and altitude-dependent gravity $g(\phi, z)$ (< 0.3% on $g$, < 0.02% net on flux)**:
    Somigliana normal gravity varies from $9.780\text{ m}\thinspace \text{s}^{-2}$ at the equator to $9.832\text{ m}\thinspace \text{s}^{-2}$ at the poles (0.27% below $g _ 0$ at low latitudes). Because $g _ 0$ cancels to leading order in $\kappa _ {\text{CO} _ 2} H _ {\text{eff}}$ as $H _ {\text{MBL}} / H _ {\text{scale}} \to 0$, net flux sensitivity to $g(\phi, z)$ is $< 0.02$%.
+
 8. **Flat WGS 84 ENU tangent-plane geometry vs. ellipsoidal geodesics (< 0.02% at 200 km)**:
    Over a $200\text{ km}$ eddy, tangent-plane chord-vs-arc length distortion is $< 0.02$% $(\sim 8\text{ m})$ and fractional area error scales as $(D _ {\text{eddy}} / (2 a _ {\text{wgs}}))^2$. Only deployments approaching $\sim 1000\text{ km}$ require switching edge lengths and polygon areas to Karney ellipsoidal geodesics.

@@ -218,6 +218,7 @@ $$
   - Use boundary-layer-integrated reanalysis wind (or scatterometer-assimilated $100\text{–}500\text{ m}$ layer-mean wind via `WindMode.EXTERNAL`) as the primary transport wind—retaining ASV anemometers for local front/squall QC—or multiply $z _ {\text{anem}}$ winds by a calibrated neutral Charnock logarithmic profile factor validated against a co-deployed profiling lidar buoy.
 
 #### 11. 6-DOF Monohull Sailboat Motion, Sail Wake & Wave-Trough Sheltering
+
 - **Effect size**: **10–30% wind bias and intermittent $\text{CO} _ 2$ intake fouling** in moderate-to-heavy swell if uncorrected.
 - **Mechanism**: Unlike fixed towers, a $1\text{ m}$ monohull sailboat continuously pitches, rolls, heels, yaws, heaves, surges, and sways on surface waves (see [acpf_math.md](acpf_math.md) Section 1.2). Angular rolling and pitching swing the masthead at $0.5\text{–}2\text{ m}\thinspace \text{s}^{-1}$, static heel tilts the ultrasonic transducer plane by $\alpha _ {\text{roll}}$ (biasing horizontal wind by $\cos\alpha _ {\text{roll}}$), rigid wing-sails deflect local streamlines if the anemometer sits too close to the sail tip, and $2\text{–}4\text{ m}$ ocean swells intermittently shelter a $1\text{ m}$ mast inside wave troughs where airflow separates.
 - **Minimalist mitigation**:
