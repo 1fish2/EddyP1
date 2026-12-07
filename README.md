@@ -19,10 +19,14 @@ The Atmospheric CO₂ Perimeter Flux (ACPF) method described in:
 * [OSHEN C-Star ASVs](https://www.oshendata.com/)  
   ![C-Star on the ocean](doc/c-star%20on%20the%20ocean.jpg)
   ![C-Stars in a raft](doc/c-stars%20in%20a%20raft.jpg)
+
+## Earth Data Visualization Tools
+
 * [NASA Worldview](https://worldview.earthdata.nasa.gov/?v=-220.394549586033,-196.57913863316554,99.43043196175228,200.2567099899175&z=1&l=Reference_Labels_15m(hidden),Admin_Boundaries(hidden),DoS_International_Boundaries(hidden),Coastlines_15m(hidden),TOPEX-Poseidon_JASON_Sea_Surface_Height_Anomalies_US_West_Coast_GAFECC(hidden),TOPEX-Poseidon_JASON_Sea_Surface_Height_Anomalies_Reconstructed(hidden),TOPEX-Poseidon_JASON_Sea_Surface_Height_Anomalies_GDR_Cycles(hidden),JPL_MEaSUREs_L4_Sea_Surface_Height_Anomalies,S3B_OLCI_Chlorophyll_a(hidden),VIIRS_NOAA20_Chlorophyll_a(hidden),SEAWIFS_ORBVIEW-2_GAC_Chlorophyll_a,OCO-3_Carbon_Dioxide_Global_Mean_Difference,OCO-2_Carbon_Dioxide_Global_Mean_Difference(hidden),VIIRS_NOAA21_CorrectedReflectance_TrueColor(hidden),VIIRS_NOAA20_CorrectedReflectance_TrueColor(hidden),VIIRS_SNPP_CorrectedReflectance_TrueColor(hidden),MODIS_Aqua_CorrectedReflectance_TrueColor(hidden)&lg=true&t=2018-08-15-T19%3A35%3A28Z) showing Surface Height Anomalies
+* [EU Copernicus Marine Service](https://data.marine.copernicus.eu/viewer/expert?view=viewer&crs=epsg%3A4326&t=1795737600000&z=-0.4940253794193268&center=-94.36356114148101%2C12.155881199162918&zoom=13.13073894055827&layers=H4sIAFkhF2sAA82S0U7CMBSG36XXA7oNEHcHiEBChAg3xJimtGVr0rVL26mT8O52yBwYw4UmhrumPafn.76cpx1QNmF6qJSmBkS7vQcELpieUhCB8Ww_6M9Q.6E.Wy_ny.v542jYX67QYrJGEPoIBu0WSVlqUKooioVCWVI0SK4RlluCYBP2QspitPDvGikKXDnstgzD6BVbptELE4pwWwAPGFsItsDaciKYy2F1zjzwPpWUvYEogB7gZSAkAlcsVLwkWDAQbbEwru7QPcGWJMxVffYSJZROcXYAoUwa5jptoplJlHB3O2CLzH0BYlu_pNjNgc3bMHBnLkEkcyGcDG5GlFsu41WSpxuJuThO3Xu.UjcYD4.qet.UbWLSIPhLXdA5Mxf6fotyYzhxYSsvYe0F.uSFmwmnjr1y8s8wKrgAYzL3fsLSrln862ORub3Asi03qALp1CDhGUiV_3o5pCoTVyDdGqR9dSDZ9hIIScQJyE0N0vnbaj1.ANz9OVUwBQAA&basemap=bathymetry&objv2=H4sIAFkhF2sAA7WPQWvDMAyF.4tOG2TF6ZKy5DwGY4WV7ThC8BotMyS2qyiFUPLfK7u0UOi1J_H3nvw9.RzANFBC7VIFCfyh5pFwgFIMnjyK9XbSxG3R9cg0QXkxN85YFmvrHDXGao67T6lSi9UqXz5nSZot8ixTRV7NCXhyHolNSF2Tre7Df.UHzHMlKNL_P4bq9kWF2Wu.1hPSe1zqlqFPCH173EZt.8CPIg7j74D8avov3H3ukcg0gWbHrjubG93iGm3LkSC1TkUCSB4yixvA.B7AQq6dqyP3pQjlhQEAAA--) and [more ocean data viewers](https://marine.copernicus.eu/access-data/)
 * [NullSchool Earth](https://earth.nullschool.net/#current/ocean/surface/currents/orthographic=-111.04,18.08,1697) wind, weather, and ocean conditions
-* [CDRR](https://github.com/F4CR/f4cr-cdrr/tree/main)
-* [Web-based views of co2 satellite data](https://github.com/F4CR/visualization)
+* [F4CR-CDRR](https://github.com/F4CR/f4cr-cdrr/tree/main)
+* [Web-based visualization of CO2 satellite data](https://github.com/F4CR/visualization)
 
 ## Initial Components
 
