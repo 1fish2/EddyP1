@@ -18,7 +18,7 @@
 
 - **Tech stack**: Use Python. Leverage NumPy, SciPy, scipy.spatial.ConvexHull, Polars, Marimo, and Pytest to do what they do best. If there are more fitting libraries or additional fitting libraries for the purpose, point that out. Visualizations and animations may be implemented in Marimo notebooks or plain HTML/JavaScript web pages. Helper functions for notebooks should be in Python modules with their own docstrings and tests.
 - **Environment**: The virtual environment is managed by `uv` in `.venv/` based on `pyproject.toml`.
-- **Testing & Execution**: Maintain `uv run pytest` for tests, `uv run ruff check .` for linting, and `uv run ty check` for static type checking. Run all three after each code change.
+- **Testing & Execution**: Maintain `uv run pytest` for tests, `uv run ruff check .` for linting, and `uv run ty check` for static type checking. Run all three after each code change. Markdown files should pass markdown lint `uv run rumdl check`, e.g. a blank line before and after each list.
 - **Notebooks**: Place Marimo notebooks in `notebooks/` (covered by Ruff `extend-per-file-ignores` in `pyproject.toml`).
 - **Tools**: Support PyCharm, Antigravity, and Antigravity IDE.
 - **LaTeX in Markdown**: Write LaTeX in the portable `$...$` / multiline `$$...$$` subset so it renders cleanly across PyCharm, Antigravity IDE, and GitHub (do not use GitHub-only `` $`...`$ `` or ```` ```math ```` blocks, which PyCharm's native preview does not render):

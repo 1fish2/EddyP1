@@ -26,7 +26,10 @@ The Atmospheric CO₂ Perimeter Flux (ACPF) method described in:
 
 ## Initial Components
 
-* => Core implementation of the ACPF pipeline. See **[ACPF math](doc/acpf_math.md)** and **[ACPF implementation plan](doc/acpf_implementation_plan.md)**.
+* ACPF pipeline:
+  * **[ACPF Field Experiment Design & Signal-to-Noise Catalog](doc/measurement.md)**
+  * **[Atmospheric $\text{CO} _ 2$ Perimeter Flux (ACPF) Mathematical Specification](doc/acpf_math.md)**
+  * **[ACPF implementation plan](doc/acpf_implementation_plan.md)**
 * Marimo notebooks to visualize wind flow and ACPF analysis.
 
 ![a wind flow direction visualization](doc/visualization.png "initial wind flow direction visualization")
@@ -38,7 +41,7 @@ The Atmospheric CO₂ Perimeter Flux (ACPF) method described in:
   (`uv sync --no-dev` for a production-only environment without dev dependencies.)  
   Launching PyCharm should notice the virtual environment and offer to use it. If PyCharm is already running, click the Python Interpreter selector in the bottom-right status bar. Built-in PyCharm terminal windows will automatically activate the virtual environment.
 * Run all the unit tests: `uv run pytest`, or `uv run pytest -v` with verbose output.
-* Run the `ty` type checker: `uv run ty check`, or  `uv run ty check src` to check just the `src/` directory.
+* Run the `ty` type checker: `uv run ty check`, or `uv run ty check src` to check just the `src/` directory.
 * Run the `ruff` lint checker: `uv run ruff check .`, or `uv run ruff check --fix .` to auto-fix safe issues,
   `uv run ruff format --check .` to check formatting without modifying files, or `uv run ruff format .` to
   check and fix formatting.

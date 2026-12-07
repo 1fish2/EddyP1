@@ -1,0 +1,247 @@
+<!--suppress ALL -->
+# ACPF Field Experiment Design & Signal-to-Noise Catalog
+
+This document specifies the **field measurement experiment design** for quantifying marine Carbon Dioxide Removal (mCDR) in fertilized downwelling ocean eddies via the Atmospheric $\text{CO} _ 2$ Perimeter Flux (ACPF) method.
+
+- **Scope distinction**: This file covers **pre-collection and field-operational factors** that govern the physical signal-to-noise ratio (SNR) and determine the quality of the raw dataset collected at sea (eddy selection, Autonomous Surface Vehicle [ASV] fleet sizing, perimeter positioning, gas drying, calibration protocols, onboard meteorology, and mission duration).
+- **Companion specification**: Post-collection mathematical transformations, resampling integrals, quality-assurance flags, and software analysis refinements are documented in [acpf_math.md](acpf_math.md). All mathematical symbols are coordinated across both files with zero symbol collisions.
+
+Reference methodology: Fiekowsky, P., Vijay, A., & Jami, A. (2026), *Measuring large-scale mCDR using a novel Atmospheric* $\text{CO} _ 2$ *Perimeter Flux (ACPF) method*, Frontiers in Climate, DOI `10.3389/fclim.2026.1941538`.
+
+---
+
+## 1. Experiment Setup Overview
+
+### 1.1 Measurement Concept
+
+Rather than tracking dissolved carbon inventory throughout a three-dimensional moving ocean volume, ACPF encloses the surface ocean intervention inside an atmospheric control volume spanning the enclosed sea-surface polygon $A _ {\text{hull}}$ from the sea surface $(z = 0)$ up to the capping inversion at the Marine Boundary Layer Height $H _ {\text{MBL}}$:
+
+```mermaid
+flowchart TB
+    subgraph FT["Free Troposphere (z > H_MBL, concentration c_free)"]
+    end
+    subgraph MBL["Well-Mixed Marine Boundary Layer (0 <= z <= H_MBL)"]
+        UW["Upwind Perimeter ASVs\n(Inflow: Background CO2 + Wind)"] --> CORE["Air Mass Transit Over Fertilized\nDownwelling Warm-Core Eddy\n(Air-Sea CO2 Drawdown)"]
+        CORE --> DW["Downwind Perimeter ASVs\n(Outflow: Depleted CO2 + Wind)"]
+    end
+    subgraph OCEAN["Anticyclonic Downwelling Eddy (Diameter D_eddy ~ 100-250 km)"]
+        OML["Carbonate-Buffered Ocean Mixed Layer\n(pCO2_sea < pCO2_air -> Net Ocean Uptake)"]
+    end
+    FT -. "Capping Inversion\n(Minimal Entrainment w_ent)" .-> MBL
+    CORE <== "Net Air-Sea Uptake (Phi_net)" ==> OML
+```
+
+- **Perimeter sensor array**: A ring of $N _ {\text{tot}}$ wind- and solar-powered monohull micro-ASVs (such as $1.0\text{–}1.25\text{ m}$ Oshen C-Star platforms) patrols a closed polygon of radius $R _ {\text{ring}}$ surrounding a persistent anticyclonic (downwelling) ocean eddy of diameter $D _ {\text{eddy}}$.
+- **Paired upwind-downwind cancellation**: Ambient marine air enters the upwind perimeter edges, loses $\text{CO} _ 2$ to the fertilized ocean surface as it transits the eddy over $\tau _ {\text{adv}} = D _ {\text{eddy}} / s _ {\text{poly}}$, and exits across the downwind perimeter edges slightly depleted in $\text{CO} _ 2$. Integrating the outward lateral flux around the closed hull cancels broad synoptic background $\text{CO} _ 2$ levels common to inflow and outflow.
+- **Platform payload**: Each ASV carries dual non-dispersive infrared (NDIR) dry-air $\text{CO} _ 2$ sensors $(c _ {i,1},\thinspace c _ {i,2})$, a mast-mounted ultrasonic anemometer, an Attitude and Heading Reference System / Inertial Measurement Unit (AHRS/IMU) + GPS for six-degree-of-freedom (6-DOF) motion compensation, and onboard pressure/temperature/humidity conditioning.
+- **Auxiliary boundary-layer inputs**: Satellite reanalysis, profiling buoys, or ceilometers/lidars supply $H _ {\text{MBL}}$ and optional boundary-layer-mean horizontal wind $\mathbf{w} _ {\text{ext}}$, ambient temperature $T _ {\text{air}}$, and surface pressure $P _ {\text{atm}}$.
+
+### 1.2 Operational Timeline
+
+1. **Pre-deployment raft calibration (24–48 hr)**: All ASVs operate co-located in clean marine air to zero inter-platform $\text{CO} _ 2$ and anemometer offsets $b _ i(t _ 0)$ against a World Meteorological Organization (WMO)-traceable reference analyzer.
+2. **Pre-fertilization eddy baseline (7–14 days)**: The fleet establishes its perimeter station around the target eddy *before* nutrient addition to measure the natural baseline air-sea $\text{CO} _ 2$ flux $\Phi _ {\text{nat}}$.
+3. **Active bloom & equilibration monitoring (duration $\tau _ {\text{camp}} \sim 2\text{–}6\text{ months}$)**: Continuous perimeter station-keeping tracks atmospheric $\text{CO} _ 2$ drawdown across bloom peak and subsequent carbonate-buffered ocean mixed-layer equilibration, interleaved with periodic upwind-arc cross-calibration checks.
+4. **Post-retrieval drift verification (24–48 hr)**: Co-located raft comparison anchors end-of-mission sensor drift.
+
+---
+
+## 2. Experiment & Air-Sea Symbol Glossary
+
+All symbols below extend Section 2 of [acpf_math.md](acpf_math.md) with zero symbol collisions:
+
+| Symbol | Units | Definition |
+| :--- | :--- | :--- |
+| $D _ {\text{eddy}},\thinspace R _ {\text{eddy}}$ | $\text{m}$ (or $\text{km}$) | Diameter and radius of the target downwelling ocean eddy $(D _ {\text{eddy}} = 2 R _ {\text{eddy}})$. |
+| $R _ {\text{patch}}$ | $\text{m}$ (or $\text{km}$) | Effective radius of the fertilized low $p\text{CO} _ 2$ surface ocean patch. |
+| $R _ {\text{ring}}$ | $\text{m}$ (or $\text{km}$) | Radial standoff distance of the ASV perimeter array from the eddy center. |
+| $W _ {\text{plume}}$ | $\text{m}$ (or $\text{km}$) | Cross-wind horizontal width of the downwind atmospheric $\text{CO} _ 2$ depletion plume at the perimeter. |
+| $L _ {\text{mix}}$ | $\text{m}$ (or $\text{km}$) | Downwind horizontal fetch required for convective turbulence to mix a surface flux anomaly across $H _ {\text{MBL}}$. |
+| $\Delta \vartheta _ {\max}$ | $\text{deg}$ (or $\text{rad}$) | Maximum azimuthal angular gap between adjacent hull ASVs as viewed from the eddy centroid. |
+| $\tau _ {\text{adv}}$ | $\text{s}$ (or $\text{hr}$) | Air-mass advective transit time across the eddy $(D _ {\text{eddy}} / s _ {\text{poly}})$. |
+| $\tau _ {\text{eq}}$ | $\text{d}$ | Carbonate-buffered ocean mixed-layer air-sea $\text{CO} _ 2$ equilibration e-folding timescale. |
+| $\tau _ {\text{camp}}$ | $\text{d}$ | Total field measurement campaign duration on the eddy. |
+| $\Delta c _ {\text{sig}}$ | $\text{ppm}$ | True bulk-MBL cross-eddy dry-air $\text{CO} _ 2$ drawdown signal $(c _ {\text{upwind}} - c _ {\text{downwind}} > 0\text{ for ocean uptake})$. |
+| $b _ i(t)$ | $\text{ppm}$ | Time-varying systematic calibration bias of reconciled $\text{CO} _ 2$ on ASV $i$ relative to the fleet reference. |
+| $S _ {\text{lat}}$ | $\text{tCO} _ 2\thinspace \text{hr}^{-1}\thinspace \text{ppm}^{-1}$ | Lateral perimeter flux sensitivity per $1\text{ ppm}$ cross-eddy drawdown $(\gamma _ {\text{unit}} \kappa _ {\text{CO} _ 2} H _ {\text{eff}} s _ {\text{poly}} D _ {\text{eddy}})$. |
+| $M _ {\text{box,1ppm}}$ | $\text{tCO} _ 2\thinspace \text{ppm}^{-1}$ | Total $\text{CO} _ 2$ mass corresponding to a $1\text{ ppm}$ shift inside the enclosed MBL box $(10^{-3} \kappa _ {\text{CO} _ 2} A _ {\text{hull}} H _ {\text{eff}})$. |
+| $p\text{CO} _ {2,\text{sea}},\thinspace p\text{CO} _ {2,\text{air}}$ | $\mu\text{atm}$ | Partial pressure of $\text{CO} _ 2$ in surface seawater and near-surface air; $\Delta p\text{CO} _ 2 = p\text{CO} _ {2,\text{sea}} - p\text{CO} _ {2,\text{air}}$. |
+| $k _ {\text{gas}}$ | $\text{m}\thinspace \text{s}^{-1}$ (or $\text{cm}\thinspace \text{hr}^{-1}$) | Air-sea $\text{CO} _ 2$ gas transfer (piston) velocity, scaling approximately quadratically with $10\text{ m}$ wind speed $U _ {10}$. |
+| $K _ {0,\text{sol}}$ | $\text{mol}\thinspace \text{m}^{-3}\thinspace \mu\text{atm}^{-1}$ | Solubility of $\text{CO} _ 2$ in seawater (function of sea-surface temperature and salinity). |
+| $h _ {\text{OML}}$ | $\text{m}$ | Ocean surface mixed-layer depth. |
+| $\mathrm{RF}$ | $1$ | Ocean carbonate Revelle buffer factor $(\partial \ln p\text{CO} _ 2 / \partial \ln \text{DIC} \approx 8\text{–}14)$. |
+| $\Phi _ {\text{mCDR}},\thinspace \Phi _ {\text{nat}}$ | $\text{tCO} _ 2\thinspace \text{hr}^{-1}$ | Anthropogenic mCDR additionality removal rate and natural baseline eddy air-sea removal rate $(\Phi _ {\text{net}} = \Phi _ {\text{mCDR}} + \Phi _ {\text{nat}})$. |
+| $x _ {\text{H} _ 2\text{O}}$ | $\text{mol}\thinspace \text{mol}^{-1}$ | Atmospheric water-vapor mole fraction $(\approx e _ v / P _ {\text{atm}})$. |
+| $P _ {\text{cell}},\thinspace T _ {\text{cell}}$ | $\text{Pa}$, $\text{K}$ | Internal optical-bench gas pressure and temperature inside an NDIR $\text{CO} _ 2$ analyzer. |
+
+---
+
+## 3. Physical Signal-to-Noise Scaling & Measurement Factor Catalog
+
+### 3.1 Critical Scale Sensitivity (Why ACPF Operates in the Sub-ppm Regime)
+
+The central experimental challenge of ACPF is that the marine atmospheric boundary layer ventilates huge air volumes rapidly across an eddy, diluting surface carbon uptake into a **sub-ppm** mole-fraction drawdown $\Delta c _ {\text{sig}}$.
+
+For a circular fertilized patch of diameter $D _ {\text{eddy}}$ (area $A _ {\text{hull}} = \frac{\pi}{4} D _ {\text{eddy}}^2$) with uniform areal uptake flux density $\psi _ {\text{net}}$ swept by steady wind speed $s _ {\text{poly}}$ across effective MBL column height $H _ {\text{eff}}$:
+
+1. **Lateral flux sensitivity per $1\text{ ppm}$ drawdown** $S _ {\text{lat}}$ and **column storage reservoir per $1\text{ ppm}$** $M _ {\text{box,1ppm}}$ scale linearly and quadratically with $D _ {\text{eddy}}$:
+
+$$
+S _ {\text{lat}} = \gamma _ {\text{unit}}\thinspace \kappa _ {\text{CO} _ 2}\thinspace H _ {\text{eff}}\thinspace s _ {\text{poly}}\thinspace D _ {\text{eddy}}, \qquad M _ {\text{box,1ppm}} = 10^{-3}\thinspace \kappa _ {\text{CO} _ 2}\thinspace \left(\frac{\pi}{4} D _ {\text{eddy}}^2\right) H _ {\text{eff}}
+$$
+
+2. **Bulk cross-eddy $\text{CO} _ 2$ drawdown signal** $\Delta c _ {\text{sig}}$ grows **linearly** with fertilized eddy diameter $D _ {\text{eddy}}$ and **inversely** with $H _ {\text{eff}}$ (and roughly **linearly** with wind speed $s _ {\text{poly}}$, because air-sea gas transfer scales as $k _ {\text{gas}} \propto U _ {10}^2$ while atmospheric dilution scales as $s _ {\text{poly}}^1$):
+
+$$
+\Delta c _ {\text{sig}} \approx \frac{\Phi _ {\text{net}}}{S _ {\text{lat}}} = \frac{\frac{\pi}{4} D _ {\text{eddy}}^2\thinspace \psi _ {\text{net}}}{\gamma _ {\text{unit}}\thinspace \kappa _ {\text{CO} _ 2}\thinspace H _ {\text{eff}}\thinspace s _ {\text{poly}}\thinspace D _ {\text{eddy}}} = \frac{\pi\thinspace D _ {\text{eddy}}\thinspace \psi _ {\text{net}}}{4\thinspace \gamma _ {\text{unit}}\thinspace \kappa _ {\text{CO} _ 2}\thinspace H _ {\text{eff}}\thinspace s _ {\text{poly}}}
+$$
+
+3. **Reference $200\text{ km}$ benchmark numbers** (at $D _ {\text{eddy}} = 200\text{ km}$, $A _ {\text{hull}} = 31{,}416\text{ km}^2$, $T _ {\text{air}} = 293.15\text{ K}$, $P _ {\text{atm}} = 101{,}325\text{ Pa}$, $\kappa _ {\text{CO} _ 2} = 1.830 \times 10^{-6}\text{ kg}\thinspace \text{m}^{-3}\thinspace \text{ppm}^{-1}$, $H _ {\text{MBL}} = 1000\text{ m} \implies H _ {\text{eff}} = 943.9\text{ m}$, and $s _ {\text{poly}} = 7\text{ m}\thinspace \text{s}^{-1}$):
+   - **Lateral sensitivity**: $S _ {\text{lat}} \approx 8{,}703\text{ tCO} _ 2\thinspace \text{hr}^{-1}\thinspace \text{ppm}^{-1}$ $(\approx 76.2\text{ MtCO} _ 2\thinspace \text{yr}^{-1}\thinspace \text{ppm}^{-1})$.
+   - **Column storage mass**: $M _ {\text{box,1ppm}} \approx 54{,}250\text{ tCO} _ 2\thinspace \text{ppm}^{-1}$ (so an artificial $0.1\text{ ppm}\thinspace \text{hr}^{-1}$ drift injects $5{,}425\text{ tCO} _ 2\thinspace \text{hr}^{-1}$).
+   - **Strong fertilized bloom signal**: Under Wanninkhof (2014) gas transfer (with $k _ {\text{gas}} \approx 12.2\text{ cm}\thinspace \text{hr}^{-1}$ at $U _ {10} = 7\text{ m}\thinspace \text{s}^{-1}$) and Weiss (1974) seawater solubility (with $K _ {0,\text{sol}} \approx 3.24 \times 10^{-5}\text{ mol}\thinspace \text{m}^{-3}\thinspace \mu\text{atm}^{-1}$ at $20^\circ\text{C}$, $35\text{ PSU}$), a vigorous biological drawdown of $\Delta p\text{CO} _ 2 = -150\text{ }\mu\text{atm}$ across the entire $200\text{ km}$ eddy produces $\psi _ {\text{net}} \approx 0.0261\text{ tCO} _ 2\thinspace \text{km}^{-2}\thinspace \text{hr}^{-1}$, or $\Phi _ {\text{net}} \approx 820\text{ tCO} _ 2\thinspace \text{hr}^{-1}$ $(\approx 7.2\text{ MtCO} _ 2\thinspace \text{yr}^{-1})$.
+   - **Resulting atmospheric signal**: $\Delta c _ {\text{sig}} = 820 / 8{,}703 \approx 0.094\text{ ppm}$ $(94\text{ ppb})$. Over a smaller $50\text{ km}$ eddy at the same uptake intensity, $\Delta c _ {\text{sig}}$ drops fourfold to $\approx 0.024\text{ ppm}$ $(24\text{ ppb})$.
+
+> [!IMPORTANT]
+> Every effect percentage in Section 3.2 is benchmarked against this reference 200 km vigorous bloom (where $\Phi _ {\text{net}} \approx 820\text{ tCO} _ 2\thinspace \text{hr}^{-1}$ and $\Delta c _ {\text{sig}} \approx 0.094\text{ ppm}$). Any systematic error of $0.1\text{ ppm}$ between upwind and downwind platforms equals $\sim 100$% of the target mCDR signal.
+
+---
+
+### 3.2 Summary Ranking of Signal-to-Noise & Experimental Error Factors
+
+Factors are sorted in **descending order of maximum potential bias or error magnitude** relative to the true mCDR flux signal:
+
+| Rank | Factor | Effect Size Range (% of Signal) | Physical Equivalent (200 km Benchmark) | Minimalist Field / Pipeline Mitigation |
+| :---: | :--- | :--- | :--- | :--- |
+| 1 | Inter-ASV $\text{CO} _ 2$ calibration offset & drift | $100\text{–}2{,}000$% | $0.1\text{–}2.0\text{ ppm}$ $(\approx 870\text{–}17{,}400\text{ tCO} _ 2\thinspace \text{hr}^{-1})$ | Pre/post raft co-location, scrubbed-zero cycles, null period if $\delta c _ i > 0.3\text{ ppm}$. |
+| 2 | ASV telemetry dropouts in column storage | $50\text{–}700$% (hourly) | $0.01\text{–}0.10\text{ ppm}\thinspace \text{hr}^{-1}$ $(\approx 540\text{–}5{,}425\text{ tCO} _ 2\thinspace \text{hr}^{-1})$ | Onboard flash buffering; null $\Phi _ {\text{stor}}$ when active ASV subset changes. |
+| 3 | Sample gas water-vapor dilution & drying | $50\text{–}500$% (undried) / $1\text{–}3$% (dried) | $0.05\text{–}0.50\text{ ppm}$ across $\Delta\text{SST} \sim 1^\circ\text{C}$ | Physical Nafion/desiccant sample drying + internal cell humidity logging. |
+| 4 | Eddy selection (size, baseline $\Phi _ {\text{nat}}$, weather) | $30\text{–}300$% | $\pm 250\text{–}2{,}500\text{ tCO} _ 2\thinspace \text{hr}^{-1}$ attribution swing | Select $100\text{–}250\text{ km}$ oligotrophic warm-core eddies in steady trade winds; measure $7\text{–}14\text{ d}$ pre-fertilization baseline. |
+| 5 | Passing-ship & point-source exhaust plumes | $20\text{–}200$% (transient) | $+2\text{ to }+50\text{ ppm}$ single-ASV spikes | Avoid shipping lanes; null periods with AIS proximity or single-ASV kurtosis spikes. |
+| 6 | Number of deployed ASVs $(N _ {\text{tot}})$ | $25\text{–}100$% $(N _ {\text{hull}} \le 4)$ / $5\text{–}15$% $(N _ {\text{hull}} \ge 6)$ | Complete plume miss or $2\times$ edge smearing | Deploy $6\text{–}8$ perimeter ASVs; output `NaN` whenever $N _ {\text{hull}} < 4$. |
+| 7 | ASV radial standoff & azimuthal clustering | $20\text{–}100$% | Uncaptured plume or $1/R _ {\text{ring}}^2$ dilution | Station-keep $10\text{–}25\text{ km}$ outside patch; output `NaN` if $\Delta \vartheta _ {\max} > 120^\circ$. |
+| 8 | Total measurement campaign duration $(\tau _ {\text{camp}})$ | $40\text{–}95$% cumulative undercount if $\tau _ {\text{camp}} \ll \tau _ {\text{eq}}$ | Months-long $\tau _ {\text{eq}}$ tail missed in short cruises | Patrol $\ge 2\text{–}6\text{ months}$; require $\tau _ {\text{win}} \ge 7\text{ d}$ and credit only measured window uptake. |
+| 9 | Calm-wind stagnation & storm-dropout censoring | 15–60% | Advective breakdown $(< 2\text{ m}\thinspace \text{s}^{-1})$; high $U _ {10}^2$ censoring | Output `NaN` for $s _ {\text{poly}} < 2\text{ m}\thinspace \text{s}^{-1}$; use water-trap snorkels to survive high-wind hours. |
+| 10 | Vertical wind profile mismatch (~1 m mast vs. MBL) | $15\text{–}35$% speed + $10^\circ\text{–}25^\circ$ angle | Log-layer drag at $z _ {\text{anem}} \approx 1\text{ m}$ vs. mixed layer | Drive flux with reanalysis MBL-mean wind (`EXTERNAL`) or Charnock log-profile factor. |
+| 11 | 6-DOF sailboat motion, sail wake & wave sheltering | $10\text{–}30$% | $0.5\text{–}2\text{ m}\thinspace \text{s}^{-1}$ masthead swing & wave trough shading | Onboard $10\text{ Hz}$ AHRS/GPS kinematic wind correction; null periods with low $r _ {\text{const},i}$ or soak flags. |
+| 12 | Near-surface $\text{CO} _ 2$ vertical gradient (~1 m intake) | $5\text{–}25$% (over sink) / $< 2$% (outside sink) | Extra surface-sublayer drawdown over active bloom | Position perimeter ring at $R _ {\text{ring}} \ge R _ {\text{patch}} + L _ {\text{mix}}$ over background water. |
+| 13 | Coupled warm-core eddy MBL modification & entrainment | $5\text{–}20$% | $\Delta H _ {\text{MBL}} \sim 50\text{–}200\text{ m}$ & inversion mixing $w _ {\text{ent}}$ | Select moderate $\lvert \Delta\text{SST} \rvert \lesssim 1^\circ\text{C}$; null periods exceeding $\eta _ {H,\max}$. |
+| 14 | Local ASV vs. external ambient $P _ {\text{atm}}$ and $T _ {\text{air}}$ | 2–6% (vs. fixed defaults) / 0.2–0.5% (vs. reanalysis) | $\sim 3.1$% per $10\text{ K}$ in $\kappa _ {\text{CO} _ 2} H _ {\text{eff}}$ (or $> 400$% if internal $P _ {\text{cell}}, T _ {\text{cell}}$ omitted) | Mandate internal NDIR $P _ {\text{cell}}, T _ {\text{cell}}$ sensors; include low-power ASV ambient $P _ {\text{atm}}, T _ {\text{air}}$ or ingest reanalysis met. |
+
+---
+
+### 3.3 Detailed Catalog of Measurement Factors (Sorted by Effect Size)
+
+#### 1. Inter-ASV $\text{CO} _ 2$ Sensor Calibration Offset & Drift $(b _ i(t))$
+
+- **Effect size**: **100–2,000% of signal** (a $0.1\text{–}2.0\text{ ppm}$ differential bias $\approx 870\text{–}17{,}400\text{ tCO} _ 2\thinspace \text{hr}^{-1}$).
+- **Mechanism**: ACPF computes lateral flux from differences $\bar{c} _ e - c _ {\text{ref}}$ across distinct platforms. Dual sensors on the *same* hull $(\delta c _ i = \lvert c _ {i,1} - c _ {i,2} \rvert)$ detect single-sensor failures, but do not detect platform-level zero/span offsets shared by both sensors (e.g., thermal enclosure gradients, pressure regulator bias, or pre-deployment calibration offsets) nor disagreements below the default $2.0\text{ ppm}$ warning threshold—which is $20\times$ larger than a $0.10\text{ ppm}$ bloom signal.
+- **Minimalist mitigation**:
+  - Raft all ASVs together in unperturbed marine air for 24–48 hr pre- and post-mission to measure and subtract static platform offsets $b _ i$.
+  - Incorporate an automated daily $\text{CO} _ 2$-scrubbed zero-gas check (and periodic WMO-traceable span gas check on platforms with micro-cylinders) inside each NDIR loop.
+  - Tighten the post-calibration dual-sensor QA cutoff from $2.0\text{ ppm}$ toward $0.2\text{–}0.5\text{ ppm}$, outputting `NaN` for periods where any hull ASV exhibits uncalibrated sensor divergence.
+
+#### 2. ASV Telemetry Dropouts & Active-Subset Shifts in Column Storage
+
+- **Effect size**: **50–700% of hourly signal** (a $0.01\text{–}0.10\text{ ppm}\thinspace \text{hr}^{-1}$ sample-mean shift $\approx 540\text{–}5{,}425\text{ tCO} _ 2\thinspace \text{hr}^{-1}$).
+- **Mechanism**: Because the enclosed $200\text{ km} \times 944\text{ m}$ air volume holds $M _ {\text{box,1ppm}} \approx 54{,}250\text{ tCO} _ 2\thinspace \text{ppm}^{-1}$, the storage correction $\Phi _ {\text{stor}}$ multiplies $\Delta \bar{c} _ {\text{box}} / \Delta t$ by a huge reservoir factor. If satellite packet loss or intermittent power causes even one downwind ASV (at lower $\text{CO} _ 2$) to drop out in hour $k + 1$ while reporting in hour $k - 1$, the unweighted mean $\bar{c} _ {\text{box}}$ jumps artificially, generating a multi-thousand $\text{tCO} _ 2\thinspace \text{hr}^{-1}$ phantom flux in completely steady conditions.
+- **Minimalist mitigation**:
+  - Log all sensor channels continuously to non-volatile onboard flash memory and backfill missed satellite packets once connectivity resumes so historical periods have near-100% completeness.
+  - Output `NaN` for $\Phi _ {\text{stor},k}$ (or restrict finite differencing strictly to the common ASV subset reporting in all differenced periods) whenever the active ASV roster changes between $k - 1$ and $k + 1$.
+
+#### 3. Sample Gas Water-Vapor Dilution & Humidity Cross-Sensitivity
+
+- **Effect size**: **50–500% spurious flux if undried** (a $0.05\text{–}0.50\text{ ppm}$ wet-air dilution across $\Delta\text{SST} \sim 1^\circ\text{C}$); **1–3% column-density adjustment** once physically dried.
+- **Mechanism**: Water vapor affects ACPF in two distinct ways. First, in an undried gas stream, wet-air mole fraction $c _ {\text{wet}} = c _ {\text{dry}}(1 - x _ {\text{H} _ 2\text{O}})$ drops by $0.42\text{ ppm}$ for every $+1\text{ mmol}\thinspace \text{mol}^{-1}$ increase in water vapor—which occurs naturally when marine air at 80% relative humidity warms by just $+1^\circ\text{C}$ over a warm-core eddy, mimicking $4{,}350\text{ tCO} _ 2\thinspace \text{hr}^{-1}$ of ocean carbon removal without a single molecule of $\text{CO} _ 2$ absorbed. Optical NDIR water-band cross-talk compounds this bias. Second, even with true dry-air $c _ {\text{dry}}$, humid air contains fewer dry-air moles per unit total pressure $(P _ d = P _ {\text{atm}} - e _ v)$, lowering $\kappa _ {\text{CO} _ 2}$ by 1–3%.
+- **Minimalist mitigation**:
+  - Pass sample air through a counter-flow Nafion dryer tube and/or chemical desiccant stage ahead of the NDIR optical cell, and measure residual cell relative humidity so reported `co2_1`, `co2_2` are true dry-air mole fractions; reject/null readings when cell humidity indicates dryer saturation or water ingress.
+
+#### 4. Eddy Selection Factors (Size, Downwelling Retention, Natural Baseline $\Phi _ {\text{nat}}$ & Weather)
+
+- **Effect size**: **30–300% SNR and additionality attribution swing**.
+- **Mechanism**: ACPF measures total enclosed air-sea exchange $\Phi _ {\text{net}} = \Phi _ {\text{mCDR}} + \Phi _ {\text{nat}}$.
+  - *Size*: Small eddies $(D _ {\text{eddy}} < 50\text{ km})$ yield $\Delta c _ {\text{sig}} \lesssim 0.025\text{ ppm}$, falling below practical autonomous NDIR stability, whereas overly broad rings $(> 400\text{ km})$ suffer $> 12\text{ hr}$ transit lags and inhomogeneous synoptic meteorology.
+  - *Oceanographic retention & natural baseline*: Upwelling (cyclonic, cold-core) eddies naturally outgas subsurface dissolved inorganic carbon (DIC), while unfertilized downwelling (anticyclonic, warm-core) eddies are typically oligotrophic (nutrient-poor, low natural chlorophyll variability) and retain fertilized surface water inward via convergent Ekman transport rather than shedding rapid filaments.
+  - *Weather regime*: Mid-latitude storm tracks repeatedly collapse and reform $H _ {\text{MBL}}$, violating steady box conservation, whereas subtropical trade-wind belts provide steady $5\text{–}10\text{ m}\thinspace \text{s}^{-1}$ winds beneath a persistent trade-wind inversion (with $H _ {\text{MBL}} \approx 600\text{–}1200\text{ m}$).
+- **Minimalist mitigation**:
+  - Screen satellite altimetry (Sea Surface Height Anomaly), ocean color (chlorophyll-a), and SST to select long-lived, coherent anticyclonic oligotrophic eddies of $D _ {\text{eddy}} \approx 100\text{–}250\text{ km}$ in steady trade-wind regimes, and collect **7–14 days of pre-fertilization ACPF measurements** on the target eddy to establish and subtract $\Phi _ {\text{nat}}$.
+
+#### 5. Passing-Ship & Point-Source Exhaust Plumes
+
+- **Effect size**: **20–200% transient bias** during plume encounters (with $+2\text{ to }+50\text{ ppm}$ single-buoy spikes).
+- **Mechanism**: Fossil-fuel exhaust from a cargo vessel or support boat passing upwind of a perimeter ASV creates a concentrated $\text{CO} _ 2$ spike. Because both `co2_1` and `co2_2` sample the same ambient air, dual-sensor discrepancy $\delta c _ i$ remains near zero and will not flag the event; an exhaust hit on an *upwind* ASV artificially inflates inflow $\text{CO} _ 2$ and mimics ocean carbon uptake, whereas a hit on a *downwind* ASV mimics ocean outgassing.
+- **Minimalist mitigation**:
+  - Select eddy sites clear of primary commercial shipping corridors, log Automatic Identification System (AIS) vessel tracks within $50\text{ km}$, and null/mask ASV-hours containing transient high-kurtosis positive $\text{CO} _ 2$ spikes or upwind AIS crossings.
+
+#### 6. Number of Deployed ASVs $(N _ {\text{tot}})$
+
+- **Effect size**: **25–100% discretization / plume-miss error** for $N _ {\text{hull}} \le 4$ (improving to **5–15%** for well-spaced $N _ {\text{hull}} = 6\text{–}8$, and 100% loss of 2D closure when $N _ {\text{tot}} < 3$).
+- **Mechanism**: Stage 2 integrates piecewise-linear $\text{CO} _ 2$ along straight hull chords $L _ e \approx \pi D _ {\text{ring}} / N _ {\text{hull}}$. Around a $220\text{ km}$ diameter ring, $N _ {\text{hull}} = 3$ or $4$ produces chord lengths of $190\text{ km}$ or $155\text{ km}$: a $70\text{ km}$-wide depletion plume passing between two downwind vertices misses both sensors (nearly 100% undercount), whereas a plume striking one vertex directly is linearly interpolated across two $155\text{ km}$ edges (roughly $2\times$ overcount). Small fleets also lack geometric margin if one platform suffers biofouling or telemetry loss.
+- **Minimalist mitigation**:
+  - Deploy a minimum operational fleet of $N _ {\text{tot}} = 6\text{–}8$ perimeter ASVs (yielding $L _ e \approx 85\text{–}110\text{ km}$, so at least $2\text{–}3$ downwind ASVs span the outflow arc, plus optional 1 interior ASV at the eddy core), and output `NaN` flux whenever active hull vertex count drops below $N _ {\text{hull}} < 4$ (or $< 3$ in minimal geometric testing).
+
+#### 7. ASV Positioning Around the Eddy (Radial Standoff $R _ {\text{ring}}$, Spacing & Azimuthal Clustering)
+
+- **Effect size**: **20–100% bias** from azimuthal clustering, plume bypass, or incomplete patch containment.
+- **Mechanism**: Positioning involves both radial standoff and angular distribution:
+  - *Radial standoff*: If $R _ {\text{ring}} < R _ {\text{patch}}$, air-sea uptake occurring outside the polygon is omitted and sensors sit inside the unmixed surface sublayer (Factor 12). Conversely, convective vertical mixing across $H _ {\text{MBL}} \sim 1000\text{ m}$ requires a downwind fetch $L _ {\text{mix}} \sim (1\text{–}3) s _ {\text{poly}} H _ {\text{MBL}} / w _ \ast \approx 5\text{–}20\text{ km}$ (where convective velocity scale $w _ \ast \sim 0.5\text{–}1.5\text{ m}\thinspace \text{s}^{-1}$). If $R _ {\text{ring}} \gg R _ {\text{patch}} + L _ {\text{mix}}$, horizontal dispersion dilutes $\Delta c _ {\text{sig}}$ below sensor noise while areal density $\psi _ {\text{net}} = \Phi _ {\text{net}} / A _ {\text{hull}}$ falls as $1 / R _ {\text{ring}}^2$.
+  - *Azimuthal spacing*: Because anticyclonic swirl currents (typically $0.2\text{–}0.8\text{ m}\thinspace \text{s}^{-1}$) and windage push unsteered buoys into convergent zones, drifting ASVs frequently cluster on one side of the eddy, opening wide unmonitored downwind gaps while biasing unweighted vertex means $\bar{\mathbf{w}} _ k$, $c _ {\text{ref}}$, and $\bar{c} _ {\text{box},k}$.
+- **Minimalist mitigation**:
+  - Actively station-keep ASVs on uniform azimuths (spacing $\Delta \vartheta \approx 360^\circ / N _ {\text{hull}}$, or slightly denser on the prevailing trade-wind downwind arc) at $R _ {\text{ring}} \approx R _ {\text{patch}} + 15\text{ km}$ (tracked dynamically from satellite chlorophyll-a / altimetry eddy contours).
+  - Output `NaN` flux whenever hull compactness $Q _ {\text{iso}}$ drops below an operational floor (e.g., $Q _ {\text{iso}} < 0.35$) or the largest centroid azimuthal gap $\Delta \vartheta _ {\max}$ exceeds $120^\circ\text{–}150^\circ$.
+
+#### 8. Total Measurement Campaign Duration $(\tau _ {\text{camp}})$
+
+- **Effect size**: **40–95% undercount of total multi-month mCDR sequestration** if $\tau _ {\text{camp}} \ll \tau _ {\text{eq}}$ (and $\pm 50\text{–}100$% synoptic storage noise for averaging windows $\tau _ {\text{win}} < 24\text{ hr}$).
+- **Mechanism**: Biological carbon fixation draws down surface ocean DIC within days to weeks, creating an undersaturated $\Delta p\text{CO} _ 2 < 0$ reservoir in the ocean mixed layer. However, because seawater carbonate chemistry buffers $p\text{CO} _ 2$ changes by the Revelle factor $(\mathrm{RF} \approx 10)$, re-equilibrating an ocean mixed layer of depth $h _ {\text{OML}} \approx 50\text{ m}$ with the atmosphere requires an e-folding time of:
+
+$$
+\tau _ {\text{eq}} \approx \frac{h _ {\text{OML}}\thinspace \mathrm{RF}}{k _ {\text{gas}}\thinspace K _ {0,\text{sol}}\thinspace R _ {\text{gas}}\thinspace T _ {\text{sea}}} \sim 90\text{–}250\text{ days}
+$$
+
+  Terminating perimeter measurements after a 2–3 week bloom cruise leaves the majority of atmospheric $\text{CO} _ 2$ invasion unmeasured (and vulnerable to lateral detrainment outside $A _ {\text{hull}}$). At the short-timescale end, air takes $\tau _ {\text{adv}} \approx 6\text{–}13\text{ hr}$ to cross $200\text{ km}$, so single-hour estimates fluctuate strongly during synoptic front passages.
+
+- **Minimalist mitigation**:
+  - Utilize solar/wind-powered ASVs capable of sustained **2–6 month autonomous patrols**, aggregate verification metrics over rolling windows $\tau _ {\text{win}} \ge 7\text{ days}$, and restrict verified carbon-removal accounting strictly to cumulative uptake measured during $\tau _ {\text{camp}}$ (zero unverified tail extrapolation).
+
+#### 9. Calm-Wind Stagnation & High-Wind Dropout Selection Bias
+
+- **Effect size**: **15–60% bias** (hourly flux breakdown when $s _ {\text{poly}} < 2\text{ m}\thinspace \text{s}^{-1}$; negative campaign bias if high-wind hours drop out).
+- **Mechanism**: During near-calm periods $(s _ {\text{poly}} < 1.5\text{–}2.0\text{ m}\thinspace \text{s}^{-1})$, transit time $\tau _ {\text{adv}}$ exceeds $24\text{–}40\text{ hr}$, horizontal turbulent diffusion rivals advection (low Péclet number), air pools inside the hull without crossing downwind sensors, and wind direction $\theta _ {w,k}$ meanders erratically. At the opposite extreme, air-sea gas transfer scales as $k _ {\text{gas}} \propto U _ {10}^2$, so $10\text{–}14\text{ m}\thinspace \text{s}^{-1}$ trade-wind surges drive $2\text{–}4\times$ more $\text{CO} _ 2$ uptake than $6\text{ m}\thinspace \text{s}^{-1}$ winds; if wave soaking or stability filters systematically discard high-wind hours, the surviving `STABLE`-only mean underestimates true mean uptake.
+- **Minimalist mitigation**:
+  - Enforce a minimum wind-speed cutoff (output `NaN` when $s _ {\text{poly}} < 2.0\text{ m}\thinspace \text{s}^{-1}$), equip $\text{CO} _ 2$ intakes with self-draining water traps and hydrophobic membranes so sensors remain operational in $10\text{–}15\text{ m}\thinspace \text{s}^{-1}$ winds, and stratify multi-week window summaries by wind-speed bin to audit high-wind coverage.
+
+#### 10. Vertical Wind Profile Mismatch (~1 m ASV Mast Height vs. Bulk MBL Transport)
+
+- **Effect size**: **15–35% systematic speed underestimate** (plus **10°–25° Ekman directional turning**).
+- **Mechanism**: Compact $1\text{ m}$ monohull ASVs carry anemometers at $z _ {\text{anem}} \approx 0.5\text{–}1.5\text{ m}$ above the water, deep inside the frictional wave and logarithmic surface layer $U(z) = (u _ \ast / \kappa _ {\text{vk}})\ln(z / z _ 0)$. Over open ocean (with $z _ 0 \approx 1.5 \times 10^{-4}\text{ m}$ at $U _ {10} \approx 7\text{ m}\thinspace \text{s}^{-1}$), wind at $1\text{ m}$ is $\approx 21$% slower than at $10\text{ m}$ and $\approx 25\text{–}35$% slower than the well-mixed interior MBL (heights $z \sim 50\text{–}1000\text{ m}$) that transports the bulk of the $\text{CO} _ 2$ column. Simultaneously, surface friction turns near-surface wind $10^\circ\text{–}25^\circ$ toward low pressure relative to the geostrophic/mixed-layer wind aloft (Ekman spiral).
+- **Minimalist mitigation**:
+  - Use boundary-layer-integrated reanalysis wind (or scatterometer-assimilated $100\text{–}500\text{ m}$ layer-mean wind via `WindMode.EXTERNAL`) as the primary transport wind—retaining ASV anemometers for local front/squall QC—or multiply $z _ {\text{anem}}$ winds by a calibrated neutral Charnock logarithmic profile factor validated against a co-deployed profiling lidar buoy.
+
+#### 11. 6-DOF Monohull Sailboat Motion, Sail Wake & Wave-Trough Sheltering
+- **Effect size**: **10–30% wind bias and intermittent $\text{CO} _ 2$ intake fouling** in moderate-to-heavy swell if uncorrected.
+- **Mechanism**: Unlike fixed towers, a $1\text{ m}$ monohull sailboat continuously pitches, rolls, heels, yaws, heaves, surges, and sways on surface waves (see [acpf_math.md](acpf_math.md) Section 1.2). Angular rolling and pitching swing the masthead at $0.5\text{–}2\text{ m}\thinspace \text{s}^{-1}$, static heel tilts the ultrasonic transducer plane by $\alpha _ {\text{roll}}$ (biasing horizontal wind by $\cos\alpha _ {\text{roll}}$), rigid wing-sails deflect local streamlines if the anemometer sits too close to the sail tip, and $2\text{–}4\text{ m}$ ocean swells intermittently shelter a $1\text{ m}$ mast inside wave troughs where airflow separates.
+- **Minimalist mitigation**:
+  - Perform high-rate $(\ge 10\text{ Hz})$ onboard AHRS/IMU + GPS rigid-body 6-DOF velocity subtraction and 3D Euler de-tilting *before* temporal averaging, mount the ultrasonic sensor above the masthead clear of sail wake, and output `NaN` / flag periods where intra-hour wind constancy $r _ {\text{const},i} < r _ {\text{const,min}}$ or mean heel/sea-state exceeds calibrated limits.
+
+#### 12. Near-Surface Atmospheric $\text{CO} _ 2$ Vertical Gradient (~1 m Intake vs. Mixed Layer)
+
+- **Effect size**: **5–25% flux overestimate** if downwind ASVs sit directly over active uptake water (**< 2%** once stationed beyond mixing fetch $L _ {\text{mix}}$ outside the patch).
+- **Mechanism**: Above an active air-sea $\text{CO} _ 2$ sink, vertical turbulent resistance across the lowest tens of meters maintains a positive vertical gradient $(\partial c / \partial z > 0)$: air at $z _ {\text{int}} \approx 1\text{ m}$ is more $\text{CO} _ 2$-depleted than the interior mixed layer $(50\text{–}1000\text{ m})$. Applying a $1\text{ m}$ surface-sublayer measurement directly to the entire column height $H _ {\text{eff}}$ exaggerates total column drawdown if the ASV lies inside the active bloom.
+- **Minimalist mitigation**:
+  - Station the ASV perimeter $10\text{–}25\text{ km}$ outside the fertilized bloom edge $(R _ {\text{ring}} \ge R _ {\text{patch}} + L _ {\text{mix}})$ over background water where local air-sea flux is small, allowing convective MBL eddies (roughly 15–30 min turnover time) to erase the vertical surface gradient before the air mass reaches the downwind sensors.
+
+#### 13. Coupled Warm-Core Eddy MBL Modification & Top-of-MBL Entrainment
+
+- **Effect size**: **5–20% flux bias** over strong thermal anomalies $(\lvert \Delta\text{SST} \rvert > 1\text{–}2^\circ\text{C})$ or rapid $H _ {\text{MBL}}$ transitions.
+- **Mechanism**: Anticyclonic downwelling eddies trap warm surface water (warm-core rings). As trade winds blow from cooler ambient water over the warm core, upward sensible/latent heat fluxes destabilize and deepen $H _ {\text{MBL}}$ by $50\text{–}200\text{ m}$, mix faster momentum downward (creating physical surface wind divergence upwind and convergence downwind), and enhance entrainment velocity $w _ {\text{ent}}$ across the capping inversion—mixing free-tropospheric air of concentration $c _ {\text{free}}$ into the control volume (Chelton et al., 2004; Small et al., 2008; Frenger et al., 2013).
+- **Minimalist mitigation**:
+  - Favor eddies with moderate thermal contrast $(\lvert \Delta\text{SST} \rvert \lesssim 1^\circ\text{C})$ beneath strong subtropical capping inversions, and flag or exclude periods where relative inter-period MBLH change exceeds $\eta _ {H,\max}$ (`UNSTABLE_WIND_OR_MBLH`).
+
+#### 14. Onboard ASV vs. External Barometric Pressure $(P _ {\text{atm}})$ and Air Temperature $(T _ {\text{air}})$ Sensing
+
+- **Effect size**: **2–6% column-mass error** if fixed standard-atmosphere defaults $(20^\circ\text{C},\thinspace 101{,}325\text{ Pa})$ are used; **0.2–0.5% residual difference** between onboard ASV ambient sensors and hourly meteorological reanalysis (**note**: **> 400% mole-fraction error** if internal NDIR optical-cell $P _ {\text{cell}}, T _ {\text{cell}}$ sensors are omitted).
+- **Mechanism**: Pressure and temperature enter at two distinct stages:
+  1. *Internal NDIR optical bench (mandatory onboard)*: Infrared absorption measures molecular density $(n _ {\text{CO} _ 2} \propto P _ {\text{cell}} / T _ {\text{cell}})$. A $1\text{ hPa}$ (0.1%) uncompensated cell-pressure shift alters a $420\text{ ppm}$ reading by $0.42\text{ ppm}$ (~450% of signal). Every NDIR analyzer must therefore include dedicated internal $P _ {\text{cell}}$ and $T _ {\text{cell}}$ compensation.
+  2. *Ambient MBL column density scaling* $(\kappa _ {\text{CO} _ 2} H _ {\text{eff}})$: For a fixed geometric boundary-layer height $H _ {\text{MBL}}$, column air mass scales approximately as $P _ {\text{atm}} / T _ {\text{air}}$ (with $\partial \ln(\kappa _ {\text{CO} _ 2} H _ {\text{eff}}) / \partial \ln T _ {\text{air}} \approx -0.94$ at $H _ {\text{MBL}} = 1000\text{ m}$). Tropical $(28^\circ\text{C})$ or subpolar $(8^\circ\text{C})$ air therefore shifts column mass by 2.6–4.0% relative to the $20^\circ\text{C}$ fallback, and a $\pm 20\text{ hPa}$ surface pressure system shifts it by $\pm 2.0$%. Modern reanalysis (ERA5) already constrains open-ocean $P _ {\text{atm}}$ within $\sim 1\text{ hPa}$ (0.1%) and $T _ {\text{air}}$ within $\sim 0.5\text{–}1\text{ K}$ (0.2–0.3%), but inexpensive low-power MEMS barometers and aspirated air/sea thermistors on each ASV eliminate reanalysis latency, capture squall/cold-pool fronts directly, and supply the air-sea temperature difference $(T _ {\text{air}} - T _ {\text{sea}})$ needed for Monin-Obukhov atmospheric stability corrections.
+- **Minimalist mitigation**:
+  - Require internal $P _ {\text{cell}}, T _ {\text{cell}}$ compensation inside every NDIR gas cell; include low-cost ambient $P _ {\text{atm}}$ (ported against dynamic wind-ram pressure) and radiation-shielded $T _ {\text{air}}$ + SST thermistors on the ASV weather mast, falling back to aligned reanalysis `p_atm_pa` and `t_air_k` (never constant $20^\circ\text{C}$ defaults in production) if an ambient thermistor fouls.

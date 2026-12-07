@@ -15,6 +15,7 @@ dependencies = [
 dev = [
     "pytest>=9.1.1",
     "ruff>=0.17.6",
+    "rumdl>=0.3.11",
     "ty>=0.0.109",
 ]
 
@@ -31,3 +32,7 @@ include = ["src/perimeter_flux/charts.py"]
 
 [tool.ty.overrides.rules]
 missing-attribute = "ignore"
+
+[tool.rumdl]
+disable = ["MD013"]
+exclude = ["skills"]
