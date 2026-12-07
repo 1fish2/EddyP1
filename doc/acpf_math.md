@@ -402,7 +402,7 @@ $$
 
 ---
 
-## 7. Known Simplifications & Deferred Small Effects
+## 7. Known Simplifications and Deferred Small Effects
 
 Tracked explicitly for future phases (aligning with [README.md](../README.md)):
 1. $N = 2$ **baseline extrapolation**: Reserved as `ErrorBar.TWO_ASV_EXTRAPOLATED`; requires eddy circle diameter / cross-wind width assumption and minimum wind-to-chord alignment cutoff.
