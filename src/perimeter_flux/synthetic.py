@@ -18,6 +18,7 @@ from numpy.typing import NDArray
 from scipy.spatial import ConvexHull
 
 from perimeter_flux.config import (
+    DEFAULT_DIAMOND_OFFSET_RATIO,
     DEFAULT_P_ATM_PA,
     DEFAULT_T_AIR_K,
     KG_PER_S_TO_T_PER_HR,
@@ -25,16 +26,14 @@ from perimeter_flux.config import (
 )
 from perimeter_flux.flux import co2_mass_per_ppm_kg_m3, effective_mblh_m
 from perimeter_flux.geodesy import (
-    ecef_origin_from_points,
-    ecef_to_enu,
-    ecef_to_latlon,
-    enu_rotation_matrix,
-    latlon_to_ecef,
+    local_en_to_latlon,
+    project_latlon_to_local_en,
 )
 from perimeter_flux.sample_data import ACAPULCO_EDDY_VERTICES
 
 SCENARIO_NAMES: tuple[str, ...] = (
     "steady_drawdown",
+    "two_asv_diamond",
     "async_sailboat_motion",
     "synoptic_front_storage",
     "sharp_front_7asv",
@@ -84,27 +83,11 @@ class ScenarioMetadata:
 
 def _prepare_frame(
     vertices: Sequence[tuple[float, float]],
-) -> tuple[NDArray[np.float64], float, float, NDArray[np.float64], NDArray[np.float64]]:
-    """Compute base local EN meters and ENU frame parameters for an eddy vertex ring."""
+) -> tuple[NDArray[np.float64], float, float]:
+    """Compute base local EN meters and sea-level origin (lat_deg, lon_deg) for an eddy vertex ring."""
     lats = np.array([v[0] for v in vertices], dtype=np.float64)
     lons = np.array([v[1] for v in vertices], dtype=np.float64)
-    xyz = latlon_to_ecef(lats, lons)
-    lat0_rad, lon0_rad, origin_xyz = ecef_origin_from_points(xyz)
-    enu = ecef_to_enu(xyz, lat0_rad, lon0_rad, origin_xyz)
-    rot = enu_rotation_matrix(lat0_rad, lon0_rad)
-    return np.ascontiguousarray(enu[:, :2]), lat0_rad, lon0_rad, origin_xyz, rot
-
-
-def _en_to_latlon(
-    xy_m: NDArray[np.float64],
-    origin_xyz: NDArray[np.float64],
-    rot: NDArray[np.float64],
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Map local 2D East-North meters back to WGS 84 (lat_deg, lon_deg) via ECEF."""
-    enu = np.column_stack((xy_m, np.zeros(xy_m.shape[0], dtype=np.float64)))
-    # Since enu = (xyz - origin) @ rot.T and rot is orthonormal, xyz = origin + enu @ rot
-    xyz = origin_xyz + enu @ rot
-    return ecef_to_latlon(xyz)
+    return project_latlon_to_local_en(lats, lons)
 
 
 def _analytical_linear_cdrr(
@@ -177,7 +160,7 @@ def _scenario_steady_drawdown(
     vertices: Sequence[tuple[float, float]],
 ) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
     n_hours = 12
-    xy_m, _, _, _, _ = _prepare_frame(vertices)
+    xy_m, _, _ = _prepare_frame(vertices)
     u_wind, v_wind = 6.5, -2.0
     gx, gy = -1.2e-5, 0.3e-5
     mblh = 950.0
@@ -215,6 +198,69 @@ def _scenario_steady_drawdown(
     return _build_asv_df(rows), met_df, meta
 
 
+def _scenario_two_asv_diamond(
+    start_time: datetime,
+    seed: int,
+    vertices: Sequence[tuple[float, float]],
+) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
+    """Two-ASV upwind/downwind deployment extrapolated via a symmetric 4-vertex diamond."""
+    n_hours = 12
+    idx_a = 1 if len(vertices) >= 5 else 0
+    idx_b = (idx_a + len(vertices) // 2) % len(vertices)
+    pair_vertices = (vertices[idx_a], vertices[idx_b])
+    xy_m, _, _ = _prepare_frame(pair_vertices)
+
+    dx = float(xy_m[1, 0] - xy_m[0, 0])
+    dy = float(xy_m[1, 1] - xy_m[0, 1])
+    d12 = math.hypot(dx, dy)
+    tx, ty = dx / d12, dy / d12
+
+    speed = 7.0
+    u_wind, v_wind = speed * tx, speed * ty
+    g_chord = -1.2e-5  # Linear CO2 drawdown along wind-aligned Oshen1 -> Oshen2 chord
+    gx, gy = g_chord * tx, g_chord * ty
+    mblh = 950.0
+
+    diamond_area_m2 = DEFAULT_DIAMOND_OFFSET_RATIO * d12 * d12
+    kappa = co2_mass_per_ppm_kg_m3(DEFAULT_T_AIR_K, DEFAULT_P_ATM_PA)
+    h_eff = effective_mblh_m(mblh, DEFAULT_T_AIR_K)
+    expected_cdrr = KG_PER_S_TO_T_PER_HR * kappa * h_eff * (-g_chord * speed) * diamond_area_m2
+
+    times_sec = _regular_times_sec(n_hours, step_minutes=15.0)
+    rows: list[dict[str, object]] = []
+    for idx, (lat, lon) in enumerate(pair_vertices):
+        c = 418.0 + gx * float(xy_m[idx, 0]) + gy * float(xy_m[idx, 1])
+        asv_id = f"Oshen{idx + 1}"
+        for t_s in times_sec:
+            rows.append(
+                {
+                    "asv_id": asv_id,
+                    "timestamp": start_time + timedelta(seconds=float(t_s)),
+                    "latitude": float(lat),
+                    "longitude": float(lon),
+                    "co2_1": c,
+                    "co2_2": c,
+                    "u_wind": u_wind,
+                    "v_wind": v_wind,
+                }
+            )
+
+    met_df = _hourly_met(start_time, [mblh] * n_hours)
+    meta = ScenarioMetadata(
+        name="two_asv_diamond",
+        description=(
+            "2-ASV upwind/downwind deployment (Oshen1 & Oshen2) with chord-aligned wind and "
+            "extrapolated diamond pseudo-ASVs (*Oshen1-Oshen2, *Oshen2-Oshen1)."
+        ),
+        expected_cdrr_tco2_hr=expected_cdrr,
+        expected_error_bars=(ErrorBar.TWO_ASV_EXTRAPOLATED,),
+        start_time=start_time,
+        n_hours=n_hours,
+        seed=seed,
+    )
+    return _build_asv_df(rows), met_df, meta
+
+
 def _scenario_async_sailboat_motion(
     start_time: datetime,
     seed: int,
@@ -222,7 +268,7 @@ def _scenario_async_sailboat_motion(
 ) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
     n_hours = 12
     rng = np.random.default_rng(seed)
-    xy_base, _, _, origin_xyz, rot = _prepare_frame(vertices)
+    xy_base, origin_lat_deg, origin_lon_deg = _prepare_frame(vertices)
     u_mean, v_mean = 6.5, -2.0
     speed_mean = math.hypot(u_mean, v_mean)
     # Unit vector perpendicular to mean wind for cross-wind yaw/bobbing noise
@@ -249,7 +295,9 @@ def _scenario_async_sailboat_motion(
         sin_a = np.sin(angles)
         x_t = xy_base[idx, 0] * cos_a - xy_base[idx, 1] * sin_a
         y_t = xy_base[idx, 0] * sin_a + xy_base[idx, 1] * cos_a
-        lats_t, lons_t = _en_to_latlon(np.column_stack((x_t, y_t)), origin_xyz, rot)
+        lats_t, lons_t = local_en_to_latlon(
+            np.column_stack((x_t, y_t)), origin_lat_deg, origin_lon_deg
+        )
 
         bob = 2.8 * np.sin(2.0 * math.pi * t_sec / bob_period_sec + phase)
         u_t = u_mean + bob * perp_u
@@ -291,7 +339,7 @@ def _scenario_synoptic_front_storage(
     vertices: Sequence[tuple[float, float]],
 ) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
     n_hours = 24
-    xy_m, _, _, _, _ = _prepare_frame(vertices)
+    xy_m, _, _ = _prepare_frame(vertices)
     u_wind, v_wind = 8.0, 0.0
     mblh = 1000.0
     t_center_sec = 12.0 * 3600.0
@@ -339,14 +387,16 @@ def _scenario_sharp_front_7asv(
 ) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
     """Sharp +2.0 ppm synoptic front (100 km width) with a 7th interior ASV at the eddy center."""
     n_hours = 20
-    xy_hull, _, _, origin_xyz, rot = _prepare_frame(vertices)
+    xy_hull, origin_lat_deg, origin_lon_deg = _prepare_frame(vertices)
     u_wind, v_wind = 8.0, 0.0
     mblh = 1000.0
     t_center_sec = 10.0 * 3600.0
     front_width_m = 100_000.0  # Sharp 100 km front where interior sampling helps box-mean CO2
 
     # 7th interior ASV placed at local EN origin (0, 0) -> sea-level WGS 84 centroid
-    center_lat_arr, center_lon_arr = _en_to_latlon(np.zeros((1, 2), dtype=np.float64), origin_xyz, rot)
+    center_lat_arr, center_lon_arr = local_en_to_latlon(
+        np.zeros((1, 2), dtype=np.float64), origin_lat_deg, origin_lon_deg
+    )
     all_vertices = [*vertices, (float(center_lat_arr[0]), float(center_lon_arr[0]))]
     all_x_m = [*xy_hull[:, 0].tolist(), 0.0]
 
@@ -392,7 +442,7 @@ def _scenario_unstable_wind_and_mblh(
     vertices: Sequence[tuple[float, float]],
 ) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
     n_hours = 16
-    xy_m, _, _, _, _ = _prepare_frame(vertices)
+    xy_m, _, _ = _prepare_frame(vertices)
     gx, gy = -1.0e-5, 0.2e-5
 
     # Sudden +60 deg wind shift at hour 5; rapid MBLH ramp 900 -> 1350 m at hour 10
@@ -440,7 +490,7 @@ def _scenario_dual_co2_sensor_fault(
     vertices: Sequence[tuple[float, float]],
 ) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
     n_hours = 16
-    xy_m, _, _, _, _ = _prepare_frame(vertices)
+    xy_m, _, _ = _prepare_frame(vertices)
     u_wind, v_wind = 6.5, -1.5
     gx, gy = -1.1e-5, 0.2e-5
     mblh = 950.0
@@ -496,14 +546,14 @@ def _scenario_degraded_geometry_and_outages(
     vertices: Sequence[tuple[float, float]],
 ) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
     n_hours = 20
-    xy_base, _, _, origin_xyz, rot = _prepare_frame(vertices)
+    xy_base, origin_lat_deg, origin_lon_deg = _prepare_frame(vertices)
     u_wind, v_wind = 6.0, -1.0
     gx, gy = -1.2e-5, 0.2e-5
     mblh = 950.0
 
     # Compute interior coordinates for Oshen5 (idx 4) near eddy centroid (15% of radial offset)
     xy_interior = (0.15 * xy_base[4]).reshape(1, 2)
-    lat_int_arr, lon_int_arr = _en_to_latlon(xy_interior, origin_xyz, rot)
+    lat_int_arr, lon_int_arr = local_en_to_latlon(xy_interior, origin_lat_deg, origin_lon_deg)
     lat_int, lon_int = float(lat_int_arr[0]), float(lon_int_arr[0])
 
     times_sec = _regular_times_sec(n_hours, step_minutes=15.0)
@@ -565,7 +615,7 @@ def _scenario_combined_showcase(
 ) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
     n_hours = 48
     rng = np.random.default_rng(seed)
-    xy_base, _, _, _, _ = _prepare_frame(vertices)
+    xy_base, _, _ = _prepare_frame(vertices)
 
     gx_bg, gy_bg = -1.0e-5, 0.2e-5  # Steady ocean uptake (~200 tCO2/hr)
     front_center_sec = 15.0 * 3600.0
@@ -647,6 +697,7 @@ def _scenario_combined_showcase(
 
 _SCENARIO_BUILDERS = {
     "steady_drawdown": _scenario_steady_drawdown,
+    "two_asv_diamond": _scenario_two_asv_diamond,
     "async_sailboat_motion": _scenario_async_sailboat_motion,
     "synoptic_front_storage": _scenario_synoptic_front_storage,
     "sharp_front_7asv": _scenario_sharp_front_7asv,

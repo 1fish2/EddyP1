@@ -14,7 +14,7 @@ from datetime import datetime
 import altair as alt
 import polars as pl
 
-from perimeter_flux.config import ErrorBar
+from perimeter_flux.config import ERROR_BAR_DTYPE, PSEUDO_ASV_PREFIX, ErrorBar
 
 ERROR_BAR_DOMAIN: list[str] = [eb.value for eb in ErrorBar]
 ERROR_BAR_COLORS: list[str] = [
@@ -51,10 +51,34 @@ def _sanitize_for_altair(df: pl.DataFrame) -> pl.DataFrame:
     return df.with_columns(exprs) if exprs else df
 
 
+def step_index(
+    current: int,
+    delta: int,
+    *,
+    max_idx: int,
+    min_idx: int = 0,
+) -> int:
+    """Return ``current + delta`` clamped to ``[min_idx, max_idx]``.
+
+    Args:
+        current: Current integer index.
+        delta: Signed step increment (e.g., -1 or +1).
+        max_idx: Inclusive upper bound.
+        min_idx: Inclusive lower bound (defaults to 0).
+
+    Raises:
+        ValueError: If ``max_idx < min_idx``.
+    """
+    if max_idx < min_idx:
+        raise ValueError(f"max_idx ({max_idx}) must be >= min_idx ({min_idx})")
+    return max(min_idx, min(max_idx, current + delta))
+
+
 def compute_kpis(
     hourly_df: pl.DataFrame,
     *,
     expected_cdrr_tco2_hr: float | None = None,
+    max_error_bar: ErrorBar = ErrorBar.STABLE,
 ) -> dict[str, float | int | None]:
     """Compute high-level KPI metrics for the ACPF overview banner."""
     n_periods = hourly_df.height
@@ -62,40 +86,54 @@ def compute_kpis(
         return {
             "n_periods": 0,
             "n_stable": 0,
+            "n_included": 0,
             "mean_stable_lateral_cdrr": float("nan"),
             "mean_stable_net_cdrr": float("nan"),
+            "mean_included_lateral_cdrr": float("nan"),
+            "mean_included_net_cdrr": float("nan"),
             "expected_cdrr_tco2_hr": expected_cdrr_tco2_hr,
             "mean_net_error_tco2_hr": None,
         }
 
-    eb_str = hourly_df.with_columns(pl.col("error_bar").cast(pl.String))
-    stable_df = eb_str.filter(pl.col("error_bar") == ErrorBar.STABLE.value)
+    eb_typed = (
+        hourly_df
+        if hourly_df.schema["error_bar"] == ERROR_BAR_DTYPE
+        else hourly_df.with_columns(pl.col("error_bar").cast(ERROR_BAR_DTYPE))
+    )
+    stable_df = eb_typed.filter(pl.col("error_bar") == ErrorBar.STABLE)
+    included_df = eb_typed.filter(pl.col("error_bar") <= max_error_bar)
     n_stable = stable_df.height
+    n_included = included_df.height
 
-    lat_valid = stable_df.filter(pl.col("lateral_cdrr_tco2_hr").is_finite())["lateral_cdrr_tco2_hr"]
-    net_valid = stable_df.filter(pl.col("storage_adjusted_cdrr_tco2_hr").is_finite())[
-        "storage_adjusted_cdrr_tco2_hr"
-    ]
-    mean_lat = float(lat_valid.to_numpy().mean()) if lat_valid.len() > 0 else float("nan")
-    mean_net = float(net_valid.to_numpy().mean()) if net_valid.len() > 0 else float("nan")
+    def _col_mean(df: pl.DataFrame, col: str) -> float:
+        valid = df.filter(pl.col(col).is_finite())[col]
+        return float(valid.to_numpy().mean()) if valid.len() > 0 else float("nan")
+
+    mean_lat = _col_mean(stable_df, "lateral_cdrr_tco2_hr")
+    mean_net = _col_mean(stable_df, "storage_adjusted_cdrr_tco2_hr")
+    mean_inc_lat = _col_mean(included_df, "lateral_cdrr_tco2_hr")
+    mean_inc_net = _col_mean(included_df, "storage_adjusted_cdrr_tco2_hr")
 
     err = (
-        (mean_net - expected_cdrr_tco2_hr)
-        if (expected_cdrr_tco2_hr is not None and math.isfinite(mean_net))
+        (mean_inc_net - expected_cdrr_tco2_hr)
+        if (expected_cdrr_tco2_hr is not None and math.isfinite(mean_inc_net))
         else None
     )
     return {
         "n_periods": n_periods,
         "n_stable": n_stable,
+        "n_included": n_included,
         "mean_stable_lateral_cdrr": mean_lat,
         "mean_stable_net_cdrr": mean_net,
+        "mean_included_lateral_cdrr": mean_inc_lat,
+        "mean_included_net_cdrr": mean_inc_net,
         "expected_cdrr_tco2_hr": expected_cdrr_tco2_hr,
         "mean_net_error_tco2_hr": err,
     }
 
 
 def build_sensor_reliability_table(aligned_asvs_df: pl.DataFrame) -> pl.DataFrame:
-    """Build a per-ASV dual-CO2 sensor reliability summary table."""
+    """Build a per-ASV dual-CO2 sensor reliability summary table (real ASVs only)."""
     schema = pl.Schema(
         {
             "asv_id": pl.String,
@@ -108,7 +146,8 @@ def build_sensor_reliability_table(aligned_asvs_df: pl.DataFrame) -> pl.DataFram
             "pct_on_hull": pl.Float64,
         }
     )
-    if aligned_asvs_df.height == 0:
+    real_df = aligned_asvs_df.filter(~pl.col("asv_id").str.starts_with(PSEUDO_ASV_PREFIX))
+    if real_df.height == 0:
         return pl.DataFrame(schema=schema)
 
     finite_diff = pl.when(pl.col("co2_sensor_diff_ppm").is_finite()).then(
@@ -116,7 +155,7 @@ def build_sensor_reliability_table(aligned_asvs_df: pl.DataFrame) -> pl.DataFram
     )
     finite_const = pl.when(pl.col("wind_constancy").is_finite()).then(pl.col("wind_constancy"))
     return (
-        aligned_asvs_df.group_by("asv_id")
+        real_df.group_by("asv_id")
         .agg(
             pl.len().cast(pl.Int64).alias("n_periods"),
             pl.col("co2_sensor_flagged").sum().cast(pl.Int64).alias("n_flagged_periods"),
@@ -285,39 +324,61 @@ def build_polygon_flux_map(
             ).alias("flux_label"),
         )
 
-        # Hull perimeter segments colored by outward edge flux (blue = inflow, red = outflow)
-        edge_rules = (
-            alt.Chart(edges_enriched)
-            .mark_rule(strokeWidth=4.5, strokeCap="round")
-            .encode(
-                x=alt.X("x1_km:Q", title="East (km)", scale=alt.Scale(domain=axis_domain)),
-                y=alt.Y("y1_km:Q", title="North (km)", scale=alt.Scale(domain=axis_domain)),
-                x2="x2_km:Q",
-                y2="y2_km:Q",
-                color=alt.Color(
-                    "edge_outward_flux_tco2_hr:Q",
-                    title="Outward Edge Flux (tCO₂/hr)",
-                    scale=alt.Scale(
-                        scheme="redblue",
-                        reverse=True,
-                        domain=[-max_flux, max_flux],
-                    ),
-                ),
-                tooltip=[
-                    alt.Tooltip("edge_idx:Q", title="Edge # (CCW)"),
-                    alt.Tooltip("start_asv_id:N", title="Start ASV"),
-                    alt.Tooltip("end_asv_id:N", title="End ASV"),
-                    alt.Tooltip("edge_length_km:Q", format=".1f", title="Length (km)"),
-                    alt.Tooltip("edge_co2_ppm:Q", format=".2f", title="Edge CO₂ (ppm)"),
-                    alt.Tooltip("wind_dot_normal_m_s:Q", format=".2f", title="w · n (m/s)"),
-                    alt.Tooltip(
+        finite_edges = edges_enriched.filter(pl.col("edge_outward_flux_tco2_hr").is_not_null())
+        null_edges = edges_enriched.filter(pl.col("edge_outward_flux_tco2_hr").is_null())
+
+        edge_tooltips = [
+            alt.Tooltip("edge_idx:Q", title="Edge # (CCW)"),
+            alt.Tooltip("start_asv_id:N", title="Start ASV"),
+            alt.Tooltip("end_asv_id:N", title="End ASV"),
+            alt.Tooltip("edge_length_km:Q", format=".1f", title="Length (km)"),
+            alt.Tooltip("edge_co2_ppm:Q", format=".2f", title="Edge CO₂ (ppm)"),
+            alt.Tooltip("wind_dot_normal_m_s:Q", format=".2f", title="w · n (m/s)"),
+            alt.Tooltip(
+                "edge_outward_flux_tco2_hr:Q",
+                format=".2f",
+                title="Outward Flux (tCO₂/hr)",
+            ),
+        ]
+
+        if finite_edges.height > 0:
+            # Hull perimeter segments colored by outward edge flux (blue = inflow, red = outflow)
+            edge_rules = (
+                alt.Chart(finite_edges)
+                .mark_rule(strokeWidth=4.5, strokeCap="round")
+                .encode(
+                    x=alt.X("x1_km:Q", title="East (km)", scale=alt.Scale(domain=axis_domain)),
+                    y=alt.Y("y1_km:Q", title="North (km)", scale=alt.Scale(domain=axis_domain)),
+                    x2="x2_km:Q",
+                    y2="y2_km:Q",
+                    color=alt.Color(
                         "edge_outward_flux_tco2_hr:Q",
-                        format=".2f",
-                        title="Outward Flux (tCO₂/hr)",
+                        title="Outward Edge Flux (tCO₂/hr)",
+                        scale=alt.Scale(
+                            scheme="redblue",
+                            reverse=True,
+                            domain=[-max_flux, max_flux],
+                        ),
                     ),
-                ],
+                    tooltip=edge_tooltips,
+                )
             )
-        )
+            layers.append(edge_rules)
+
+        if null_edges.height > 0:
+            # Misaligned-wind diamond outline rendered in neutral dashed gray
+            null_rules = (
+                alt.Chart(null_edges)
+                .mark_rule(color="#888888", strokeWidth=3.0, strokeDash=[6, 4])
+                .encode(
+                    x=alt.X("x1_km:Q", title="East (km)", scale=alt.Scale(domain=axis_domain)),
+                    y=alt.Y("y1_km:Q", title="North (km)", scale=alt.Scale(domain=axis_domain)),
+                    x2="x2_km:Q",
+                    y2="y2_km:Q",
+                    tooltip=edge_tooltips[:6],
+                )
+            )
+            layers.append(null_rules)
 
         # Outward unit normal shafts & arrowheads
         normal_shafts = (
@@ -339,20 +400,32 @@ def build_polygon_flux_map(
                 angle=alt.Angle("normal_angle_deg:Q", scale=alt.Scale(domain=[0, 360], range=[0, 360])),
             )
         )
-        edge_labels = (
-            alt.Chart(edges_enriched)
-            .mark_text(fontSize=10, fontWeight="bold", dy=-8, color="#222222")
-            .encode(
-                x="mid_x_km:Q",
-                y="mid_y_km:Q",
-                text="flux_label:N",
-            )
-        )
-        layers.extend([edge_rules, normal_shafts, normal_heads, edge_labels])
+        layers.extend([normal_shafts, normal_heads])
 
-    # Per-ASV wind arrows and ASV markers (distinguishing Hull vs Interior)
+        if finite_edges.height > 0:
+            edge_labels = (
+                alt.Chart(finite_edges)
+                .mark_text(fontSize=10, fontWeight="bold", dy=-8, color="#222222")
+                .encode(
+                    x="mid_x_km:Q",
+                    y="mid_y_km:Q",
+                    text="flux_label:N",
+                )
+            )
+            layers.append(edge_labels)
+
+    # Per-ASV wind arrows and ASV markers (distinguishing Hull vs Pseudo-ASV vs Interior)
+    role_domain = ["Hull", "Pseudo-ASV", "Interior"]
+    role_shapes = ["circle", "triangle-up", "diamond"]
+    role_fills = ["#111111", "#9467bd", "#e377c2"]
+
     asvs_enriched = asvs_p.with_columns(
-        pl.when(pl.col("on_hull")).then(pl.lit("Hull")).otherwise(pl.lit("Interior")).alias("role"),
+        pl.when(pl.col("asv_id").str.starts_with(PSEUDO_ASV_PREFIX))
+        .then(pl.lit("Pseudo-ASV"))
+        .when(pl.col("on_hull"))
+        .then(pl.lit("Hull"))
+        .otherwise(pl.lit("Interior"))
+        .alias("role"),
         (pl.col("x_km") + pl.col("u_wind") * wind_scale_km_per_ms).alias("wx_end_km"),
         (pl.col("y_km") + pl.col("v_wind") * wind_scale_km_per_ms).alias("wy_end_km"),
         ((pl.arctan2(pl.col("u_wind"), pl.col("v_wind")) * (180.0 / math.pi)) % 360.0).alias(
@@ -361,20 +434,40 @@ def build_polygon_flux_map(
         pl.format("{} ({} ppm)", pl.col("asv_id"), pl.col("co2_ppm").round(2)).alias("asv_label"),
     )
 
-    asv_wind_shafts = (
-        alt.Chart(asvs_enriched)
-        .mark_rule(color="#1f77b4", strokeWidth=2.0, opacity=0.8)
-        .encode(x="x_km:Q", y="y_km:Q", x2="wx_end_km:Q", y2="wy_end_km:Q")
-    )
-    asv_wind_heads = (
-        alt.Chart(asvs_enriched)
-        .mark_point(shape=_ARROW_SVG, filled=True, size=75, color="#1f77b4", opacity=0.9)
-        .encode(
-            x="wx_end_km:Q",
-            y="wy_end_km:Q",
-            angle=alt.Angle("wind_angle_deg:Q", scale=alt.Scale(domain=[0, 360], range=[0, 360])),
+    real_wind_df = asvs_enriched.filter(~pl.col("asv_id").str.starts_with(PSEUDO_ASV_PREFIX))
+    pseudo_wind_df = asvs_enriched.filter(pl.col("asv_id").str.starts_with(PSEUDO_ASV_PREFIX))
+
+    if real_wind_df.height > 0:
+        layers.append(
+            alt.Chart(real_wind_df)
+            .mark_rule(color="#1f77b4", strokeWidth=2.0, opacity=0.8)
+            .encode(x="x_km:Q", y="y_km:Q", x2="wx_end_km:Q", y2="wy_end_km:Q")
         )
-    )
+        layers.append(
+            alt.Chart(real_wind_df)
+            .mark_point(shape=_ARROW_SVG, filled=True, size=75, color="#1f77b4", opacity=0.9)
+            .encode(
+                x="wx_end_km:Q",
+                y="wy_end_km:Q",
+                angle=alt.Angle("wind_angle_deg:Q", scale=alt.Scale(domain=[0, 360], range=[0, 360])),
+            )
+        )
+
+    if pseudo_wind_df.height > 0:
+        layers.append(
+            alt.Chart(pseudo_wind_df)
+            .mark_rule(color="#9467bd", strokeWidth=1.6, strokeDash=[4, 3], opacity=0.75)
+            .encode(x="x_km:Q", y="y_km:Q", x2="wx_end_km:Q", y2="wy_end_km:Q")
+        )
+        layers.append(
+            alt.Chart(pseudo_wind_df)
+            .mark_point(shape=_ARROW_SVG, filled=True, size=65, color="#9467bd", opacity=0.85)
+            .encode(
+                x="wx_end_km:Q",
+                y="wy_end_km:Q",
+                angle=alt.Angle("wind_angle_deg:Q", scale=alt.Scale(domain=[0, 360], range=[0, 360])),
+            )
+        )
 
     asv_points = (
         alt.Chart(asvs_enriched)
@@ -385,12 +478,12 @@ def build_polygon_flux_map(
             shape=alt.Shape(
                 "role:N",
                 title="ASV Role",
-                scale=alt.Scale(domain=["Hull", "Interior"], range=["circle", "diamond"]),
+                scale=alt.Scale(domain=role_domain, range=role_shapes),
             ),
             fill=alt.Fill(
                 "role:N",
                 title="ASV Role",
-                scale=alt.Scale(domain=["Hull", "Interior"], range=["#111111", "#e377c2"]),
+                scale=alt.Scale(domain=role_domain, range=role_fills),
             ),
             tooltip=[
                 alt.Tooltip("asv_id:N", title="ASV"),
@@ -408,7 +501,7 @@ def build_polygon_flux_map(
         .mark_text(fontSize=11, fontWeight="bold", dy=-12, color="#111111")
         .encode(x="x_km:Q", y="y_km:Q", text="asv_label:N")
     )
-    layers.extend([asv_wind_shafts, asv_wind_heads, asv_points, asv_labels])
+    layers.extend([asv_points, asv_labels])
 
     # Polygon-mean wind vector at origin (0, 0)
     if hour_p.height > 0:
@@ -557,7 +650,8 @@ def build_co2_sensor_comparison_chart(
     max_co2_sensor_diff_ppm: float = 2.0,
 ) -> alt.VConcatChart:
     """Build Panel 4: per-ASV co2_1 vs. co2_2 channels and |co2_1 - co2_2| discrepancy vs. threshold."""
-    clean = _sanitize_for_altair(aligned_asvs_df)
+    real_asvs_df = aligned_asvs_df.filter(~pl.col("asv_id").str.starts_with(PSEUDO_ASV_PREFIX))
+    clean = _sanitize_for_altair(real_asvs_df)
 
     # Top panel: dual channels co2_1 (solid) vs co2_2 (dashed) per ASV
     channels_long = clean.select(["period_start", "asv_id", "co2_1", "co2_2"]).unpivot(
@@ -587,12 +681,12 @@ def build_co2_sensor_comparison_chart(
 
     # Bottom panel: finite |co2_1 - co2_2| plus single-sensor fallback markers
     # Separate finite diff from infinite (single-sensor missing) before sanitizing to avoid JSON Infinity
-    finite_diffs = aligned_asvs_df.filter(pl.col("co2_sensor_diff_ppm").is_finite())
+    finite_diffs = real_asvs_df.filter(pl.col("co2_sensor_diff_ppm").is_finite())
     max_finite = float(finite_diffs["co2_sensor_diff_ppm"].to_numpy().max()) if finite_diffs.height > 0 else 0.0
     fallback_y = max(max_co2_sensor_diff_ppm * 1.25, max_finite * 1.05, 2.5)
 
     single_sensor_df = _sanitize_for_altair(
-        aligned_asvs_df.filter(pl.col("co2_sensor_diff_ppm").is_infinite()).with_columns(
+        real_asvs_df.filter(pl.col("co2_sensor_diff_ppm").is_infinite()).with_columns(
             pl.lit(fallback_y).alias("fallback_y"),
             pl.lit("Single-sensor fallback (missing channel)").alias("status"),
         )

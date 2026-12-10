@@ -61,6 +61,8 @@ DEFAULT_P_ATM_PA: float = 101_325.0
 # Δθ_w,max    : maximum inter-period wind direction change [deg]
 # η_w,max     : maximum relative inter-period wind speed change [1]
 # η_H,max     : maximum relative inter-period MBLH change [1]
+# ξ_diam      : perpendicular midpoint-to-pseudo-ASV diamond offset ratio [1]
+# β_w,max     : maximum acute wind-to-chord misalignment angle for 2-ASV diamond [deg]
 MIN_WIND_SPEED_EPS: float = 1e-9
 DEFAULT_MIN_HULL_AREA_M2: float = 1e6
 DEFAULT_MIN_HULL_COMPACTNESS: float = 0.05
@@ -69,6 +71,16 @@ DEFAULT_MIN_WIND_CONSTANCY: float = 0.80
 DEFAULT_MAX_WIND_DIR_CHANGE_DEG: float = 30.0
 DEFAULT_MAX_WIND_SPEED_REL_CHANGE: float = 0.35
 DEFAULT_MAX_MBLH_REL_CHANGE: float = 0.25
+DEFAULT_DIAMOND_OFFSET_RATIO: float = 0.5
+DEFAULT_MAX_EXTRAPOLATED_WIND_ANGLE_DEG: float = 45.0
+
+# Prefix marking Stage 2 extrapolated diamond pseudo-ASV identifiers (e.g., "*Oshen1-Oshen2")
+PSEUDO_ASV_PREFIX: str = "*"
+
+
+def is_pseudo_asv_id(asv_id: str) -> bool:
+    """Return True iff ``asv_id`` carries the reserved pseudo-ASV prefix ``"*"``."""
+    return asv_id.startswith(PSEUDO_ASV_PREFIX)
 
 
 class InterpolationMethod(StrEnum):
@@ -174,6 +186,8 @@ class ACPFConfig:
     max_wind_dir_change_deg: float = DEFAULT_MAX_WIND_DIR_CHANGE_DEG
     max_wind_speed_rel_change: float = DEFAULT_MAX_WIND_SPEED_REL_CHANGE
     max_mblh_rel_change: float = DEFAULT_MAX_MBLH_REL_CHANGE
+    diamond_offset_ratio: float = DEFAULT_DIAMOND_OFFSET_RATIO
+    max_extrapolated_wind_angle_deg: float = DEFAULT_MAX_EXTRAPOLATED_WIND_ANGLE_DEG
     default_t_air_k: float = DEFAULT_T_AIR_K
     default_p_atm_pa: float = DEFAULT_P_ATM_PA
 
@@ -227,5 +241,19 @@ class ACPFConfig:
         )
         _validate_positive_finite("max_wind_speed_rel_change", self.max_wind_speed_rel_change)
         _validate_positive_finite("max_mblh_rel_change", self.max_mblh_rel_change)
+        _validate_bounded_finite(
+            "diamond_offset_ratio",
+            self.diamond_offset_ratio,
+            low=0.0,
+            high=0.5,
+            low_inclusive=False,
+        )
+        _validate_bounded_finite(
+            "max_extrapolated_wind_angle_deg",
+            self.max_extrapolated_wind_angle_deg,
+            low=0.0,
+            high=90.0,
+            low_inclusive=False,
+        )
         _validate_positive_finite("default_t_air_k", self.default_t_air_k)
         _validate_positive_finite("default_p_atm_pa", self.default_p_atm_pa)

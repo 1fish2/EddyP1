@@ -8,7 +8,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from perimeter_flux.config import ErrorBar
+from perimeter_flux.config import ErrorBar, is_pseudo_asv_id
 from perimeter_flux.pipeline import compute_acpf
 from perimeter_flux.sample_data import ACAPULCO_EDDY_VERTICES, IDL_EQUATOR_EDDY_VERTICES
 from perimeter_flux.synthetic import (
@@ -35,6 +35,7 @@ class TestSyntheticRegistryAndSchemas:
     def test_expected_scenario_names_present(self):
         assert set(SCENARIO_NAMES) == {
             "steady_drawdown",
+            "two_asv_diamond",
             "async_sailboat_motion",
             "synoptic_front_storage",
             "sharp_front_7asv",
@@ -64,7 +65,12 @@ class TestSyntheticRegistryAndSchemas:
         assert met1.schema["mblh_m"] == pl.Float64
 
         asv_ids = sorted(asv1["asv_id"].unique().to_list())
-        expected_count = 7 if scenario_name == "sharp_front_7asv" else 6
+        if scenario_name == "two_asv_diamond":
+            expected_count = 2
+        elif scenario_name == "sharp_front_7asv":
+            expected_count = 7
+        else:
+            expected_count = 6
         assert asv_ids == [f"Oshen{i}" for i in range(1, expected_count + 1)]
 
     def test_unknown_scenario_raises_value_error(self):
@@ -88,6 +94,43 @@ class TestSyntheticPhysicsAndTargets:
         res = compute_acpf(asv_df, met_df)
         assert res.hourly.height == meta.n_hours
         assert set(res.hourly["error_bar"].to_list()) == {ErrorBar.STABLE.value}
+
+        np.testing.assert_allclose(
+            res.hourly["lateral_cdrr_tco2_hr"].to_numpy(),
+            meta.expected_cdrr_tco2_hr,
+            rtol=1e-9,
+        )
+        np.testing.assert_allclose(
+            res.hourly["storage_adjusted_cdrr_tco2_hr"].to_numpy(),
+            meta.expected_cdrr_tco2_hr,
+            rtol=1e-9,
+        )
+
+    @pytest.mark.parametrize(
+        "vertices",
+        [ACAPULCO_EDDY_VERTICES, IDL_EQUATOR_EDDY_VERTICES],
+        ids=["acapulco", "idl_equator"],
+    )
+    def test_two_asv_diamond_recovers_exact_diamond_ground_truth_and_pseudo_asvs(self, vertices):
+        asv_df, met_df, meta = generate_scenario("two_asv_diamond", vertices=vertices)
+        assert meta.expected_cdrr_tco2_hr is not None
+        assert meta.expected_cdrr_tco2_hr > 0.0
+
+        res = compute_acpf(asv_df, met_df)
+        assert res.hourly.height == meta.n_hours
+        assert set(res.hourly["error_bar"].to_list()) == {ErrorBar.TWO_ASV_EXTRAPOLATED.value}
+        assert (res.hourly["n_asvs_total"] == 2).all()
+        assert (res.hourly["n_asvs_hull"] == 4).all()
+
+        pseudo_ids = (
+            res.aligned_asvs.filter(
+                pl.col("asv_id").map_elements(is_pseudo_asv_id, return_dtype=pl.Boolean)
+            )["asv_id"]
+            .unique()
+            .sort()
+            .to_list()
+        )
+        assert pseudo_ids == ["*Oshen1-Oshen2", "*Oshen2-Oshen1"]
 
         np.testing.assert_allclose(
             res.hourly["lateral_cdrr_tco2_hr"].to_numpy(),

@@ -222,3 +222,30 @@ def project_latlon_to_local_en(
         math.degrees(origin_lat_rad),
         math.degrees(origin_lon_rad),
     )
+
+
+def local_en_to_latlon(
+    xy_m: ArrayLike,
+    origin_lat_deg: float,
+    origin_lon_deg: float,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Map 2D local East-North meters (with z_enu = 0) to WGS 84 (lat_deg, lon_deg).
+
+    Inverts the horizontal ENU tangent-plane projection anchored on the sea-level
+    WGS 84 ellipsoid at ``(origin_lat_deg, origin_lon_deg)`` (doc/acpf_math.md Section 3.3)::
+
+        X_i = X_0 + R_enu(phi_0, lam_0)^T @ [x_i, y_i, 0]^T
+
+    followed by Bowring/Newton-Raphson ``ecef_to_latlon(X_i)``.
+    """
+    xy = np.asarray(xy_m, dtype=np.float64)
+    if xy.ndim != 2 or xy.shape[1] != 2:
+        raise ValueError(f"xy_m must have shape (N, 2), got {xy.shape}.")
+    if xy.shape[0] == 0:
+        empty = np.empty((0,), dtype=np.float64)
+        return empty, empty.copy()
+
+    origin_xyz = latlon_to_ecef([origin_lat_deg], [origin_lon_deg])[0]
+    rot = enu_rotation_matrix(math.radians(origin_lat_deg), math.radians(origin_lon_deg))
+    enu = np.column_stack((xy, np.zeros(xy.shape[0], dtype=np.float64)))
+    return ecef_to_latlon(origin_xyz + enu @ rot)

@@ -15,6 +15,7 @@ from perimeter_flux.config import (
     ERROR_BAR_DTYPE,
     KG_PER_S_TO_T_PER_HR,
     ErrorBar,
+    is_pseudo_asv_id,
 )
 from perimeter_flux.flux import co2_mass_per_ppm_kg_m3, effective_mblh_m
 from perimeter_flux.geodesy import project_latlon_to_local_en
@@ -171,6 +172,96 @@ class TestEndToEndAsyncPipeline:
         assert first_edges["start_asv_id"].to_list() == ["Oshen1"] * 5
         assert result.aligned_asvs["on_hull"].all()
 
+    def test_async_two_asv_diamond_end_to_end_storage_and_window_summary(self):
+        base = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
+        pair_coords = [ACAPULCO_EDDY_VERTICES[1], ACAPULCO_EDDY_VERTICES[4]]  # West -> East chord
+        lats = [p[0] for p in pair_coords]
+        lons = [p[1] for p in pair_coords]
+        xy_m, _, _ = project_latlon_to_local_en(lats, lons)
+        dx = float(xy_m[1, 0] - xy_m[0, 0])
+        dy = float(xy_m[1, 1] - xy_m[0, 1])
+        d12 = math.hypot(dx, dy)
+        tx, ty = dx / d12, dy / d12
+
+        speed = 7.5
+        u_wind, v_wind = speed * tx, speed * ty
+        # Steady drawdown along chord (-1.2e-5 ppm/m) + advecting synoptic front (-0.8e-5 ppm/m)
+        g_steady = -1.2e-5
+        g_front = -0.8e-5
+        mblh = 950.0
+
+        asv_rows: list[dict[str, object]] = []
+        for idx in range(2):
+            s_coord = float(xy_m[idx, 0]) * tx + float(xy_m[idx, 1]) * ty
+            minute_marks = sorted({0, 300, *(range(6 * (idx + 1), 300, 15 + idx * 4))})
+            for m in minute_marks:
+                t_sec = m * 60.0
+                c = 419.0 + g_steady * s_coord + g_front * (s_coord - speed * t_sec)
+                asv_rows.append(
+                    {
+                        "asv_id": f"Oshen{idx + 1}",
+                        "timestamp": base + timedelta(minutes=m),
+                        "latitude": lats[idx],
+                        "longitude": lons[idx],
+                        "co2_1": c,
+                        "co2_2": c,
+                        "u_wind": u_wind,
+                        "v_wind": v_wind,
+                    }
+                )
+
+        asv_df = pl.DataFrame(asv_rows).with_columns(pl.col("timestamp").cast(pl.Datetime("us", "UTC")))
+        met_df = pl.DataFrame(
+            {
+                "timestamp": [base + timedelta(hours=h) for h in range(5)],
+                "mblh_m": [mblh] * 5,
+            }
+        ).with_columns(pl.col("timestamp").cast(pl.Datetime("us", "UTC")))
+
+        result = compute_acpf(asv_df, met_df)
+        assert result.hourly.height == 5
+        assert result.edges.height == 5 * 4
+        assert result.aligned_asvs.height == 5 * 4
+        assert result.hourly["n_asvs_total"].to_list() == [2] * 5
+        assert result.hourly["n_asvs_hull"].to_list() == [4] * 5
+        assert result.hourly["error_bar"].to_list() == [ErrorBar.TWO_ASV_EXTRAPOLATED.value] * 5
+
+        # Pseudo-ASVs present in aligned_asvs with * prefix and NaN sensor/constancy fields
+        pseudo_rows = result.aligned_asvs.filter(
+            pl.col("asv_id").map_elements(is_pseudo_asv_id, return_dtype=pl.Boolean)
+        )
+        assert pseudo_rows.height == 5 * 2
+        assert set(pseudo_rows["asv_id"].unique().to_list()) == {
+            "*Oshen1-Oshen2",
+            "*Oshen2-Oshen1",
+        }
+        assert pseudo_rows["co2_sensor_diff_ppm"].is_nan().all()
+        assert pseudo_rows["wind_constancy"].is_nan().all()
+
+        # Storage term cancels the advecting front on the 2-ASV diamond, isolating steady CDRR
+        area_m2 = 0.5 * d12 * d12
+        kappa = co2_mass_per_ppm_kg_m3(DEFAULT_T_AIR_K, DEFAULT_P_ATM_PA)
+        h_eff = effective_mblh_m(mblh, DEFAULT_T_AIR_K)
+        expected_steady_cdrr = KG_PER_S_TO_T_PER_HR * kappa * h_eff * (-g_steady * speed) * area_m2
+        np.testing.assert_allclose(
+            result.hourly["storage_adjusted_cdrr_tco2_hr"].to_numpy(),
+            expected_steady_cdrr,
+            rtol=1e-9,
+        )
+
+        # Rolling window summary with max_error_bar=TWO_ASV_EXTRAPOLATED includes all 5 periods
+        win = summarize_window(
+            result.hourly,
+            timedelta(hours=3),
+            max_error_bar=ErrorBar.TWO_ASV_EXTRAPOLATED,
+        )
+        assert win["n_periods_valid"].to_list() == [1, 2, 3, 3, 3]
+        np.testing.assert_allclose(
+            win["mean_storage_adjusted_cdrr_tco2_hr"].to_numpy(),
+            expected_steady_cdrr,
+            rtol=1e-9,
+        )
+
     def test_empty_inputs_return_empty_typed_frames(self):
         empty_asv = pl.DataFrame(
             schema={
@@ -219,11 +310,12 @@ class TestInterPeriodStabilityAndPrecedence:
         # Hour 2: speed jump 5 -> 10 m/s (rel delta = +0.5 > 0.35) -> UNSTABLE_WIND_OR_MBLH
         # Hour 3: MBLH ramp 1000 -> 1500 m (rel delta = +0.333 > 0.25) -> UNSTABLE_WIND_OR_MBLH
         # Hour 4: +60 deg wind shift AND Oshen3 4.0 ppm CO2 discrepancy -> CO2_SENSOR_DISCREPANCY wins!
-        # Hour 5: +60 deg wind shift AND only 2 ASVs -> TWO_ASV_EXTRAPOLATED wins!
-        headings = [0.0, 50.0, 50.0, 50.0, 110.0, 170.0]
-        speeds = [5.0, 5.0, 10.0, 10.0, 10.0, 10.0]
-        mblhs = [1000.0, 1000.0, 1000.0, 1500.0, 1500.0, 1500.0]
-        counts = [6, 6, 6, 6, 6, 2]
+        # Hour 5: +60 deg wind shift AND only 2 ASVs (aligned ~21 deg with Oshen1->Oshen2) -> finite TWO_ASV_EXTRAPOLATED!
+        # Hour 6: cross-wind (~89 deg to Oshen1->Oshen2) AND only 2 ASVs -> NaN TWO_ASV_EXTRAPOLATED!
+        headings = [0.0, 50.0, 50.0, 50.0, 110.0, 180.0, 110.0]
+        speeds = [5.0, 5.0, 10.0, 10.0, 10.0, 10.0, 10.0]
+        mblhs = [1000.0, 1000.0, 1000.0, 1500.0, 1500.0, 1500.0, 1500.0]
+        counts = [6, 6, 6, 6, 6, 2, 2]
         u_seq = [s * math.cos(math.radians(a)) for s, a in zip(speeds, headings, strict=True)]
         v_seq = [s * math.sin(math.radians(a)) for s, a in zip(speeds, headings, strict=True)]
 
@@ -233,7 +325,7 @@ class TestInterPeriodStabilityAndPrecedence:
             return (420.0, 420.0)
 
         aligned_asvs, aligned_met = _build_aligned_acapulco_inputs(
-            6,
+            7,
             u_by_hour=u_seq,
             v_by_hour=v_seq,
             mblh_by_hour=mblhs,
@@ -249,12 +341,15 @@ class TestInterPeriodStabilityAndPrecedence:
             ErrorBar.UNSTABLE_WIND_OR_MBLH.value,
             ErrorBar.CO2_SENSOR_DISCREPANCY.value,
             ErrorBar.TWO_ASV_EXTRAPOLATED.value,
+            ErrorBar.TWO_ASV_EXTRAPOLATED.value,
         ]
         # Diagnostics preserved even when higher-severity ErrorBar wins in Hour 4
         assert math.isclose(float(res.hourly["wind_dir_delta_deg"][4]), 60.0, abs_tol=1e-9)
         assert math.isclose(float(res.hourly["max_co2_sensor_diff_ppm"][4]), 4.0, abs_tol=1e-9)
         assert int(res.hourly["n_co2_flagged_asvs"][4]) == 1
-        assert math.isnan(float(res.hourly["lateral_cdrr_tco2_hr"][5]))
+        # Hour 5 is chord-aligned (~21 deg <= 45 deg) -> finite 0.0 flux; Hour 6 is cross-wind -> NaN
+        assert math.isclose(float(res.hourly["lateral_cdrr_tco2_hr"][5]), 0.0, abs_tol=1e-12)
+        assert math.isnan(float(res.hourly["lateral_cdrr_tco2_hr"][6]))
 
 
 class TestStorageTermAndSynopticFrontCancellation:

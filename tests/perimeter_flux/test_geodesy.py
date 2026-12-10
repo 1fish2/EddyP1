@@ -14,9 +14,10 @@ from perimeter_flux.geodesy import (
     ecef_to_latlon,
     enu_rotation_matrix,
     latlon_to_ecef,
+    local_en_to_latlon,
     project_latlon_to_local_en,
 )
-from perimeter_flux.sample_data import ACAPULCO_EDDY_VERTICES
+from perimeter_flux.sample_data import ACAPULCO_EDDY_VERTICES, IDL_EQUATOR_EDDY_VERTICES
 
 WGS84_SEMI_MINOR_M = WGS84_SEMI_MAJOR_M * (1.0 - WGS84_FLATTENING)
 
@@ -328,3 +329,52 @@ class TestProjectLatLonToLocalEN:
 
         np.testing.assert_allclose(xy_idl_signed, xy_prime, rtol=0.0, atol=1e-7)
         np.testing.assert_allclose(xy_idl_360, xy_prime, rtol=0.0, atol=1e-7)
+
+
+class TestLocalENToLatLon:
+    """Verify inverse tangent-plane (East, North) -> WGS 84 (lat, lon) mapping."""
+
+    @pytest.mark.parametrize(
+        "vertices",
+        [ACAPULCO_EDDY_VERTICES, IDL_EQUATOR_EDDY_VERTICES],
+        ids=["acapulco", "idl_equator"],
+    )
+    def test_round_trip_origin_exact_and_eddy_rim_accuracy(self, vertices):
+        lats = np.array([p[0] for p in vertices], dtype=np.float64)
+        lons = np.array([p[1] for p in vertices], dtype=np.float64)
+        xy_m, origin_lat_deg, origin_lon_deg = project_latlon_to_local_en(lats, lons)
+
+        # Origin (0, 0) maps back to (origin_lat_deg, origin_lon_deg) to machine precision
+        lat0_out, lon0_out = local_en_to_latlon([[0.0, 0.0]], origin_lat_deg, origin_lon_deg)
+        assert math.isclose(float(lat0_out[0]), origin_lat_deg, abs_tol=1e-12)
+        dlon0 = (float(lon0_out[0]) - origin_lon_deg + 180.0) % 360.0 - 180.0
+        assert abs(dlon0) < 1e-12
+
+        # ~100-130 km radius vertices map back within flat tangent-plane z_enu=0 drop (< 5e-4 deg)
+        lat_out, lon_out = local_en_to_latlon(xy_m, origin_lat_deg, origin_lon_deg)
+        np.testing.assert_allclose(lat_out, lats, rtol=0.0, atol=5e-4)
+        dlon = (lon_out - lons + 180.0) % 360.0 - 180.0
+        np.testing.assert_allclose(dlon, 0.0, rtol=0.0, atol=5e-4)
+
+        # Re-projecting the inverted points around the same origin recovers xy_m closely
+        xyz_re = latlon_to_ecef(lat_out, lon_out)
+        origin_xyz = latlon_to_ecef([origin_lat_deg], [origin_lon_deg])[0]
+        enu_re = ecef_to_enu(
+            xyz_re,
+            math.radians(origin_lat_deg),
+            math.radians(origin_lon_deg),
+            origin_xyz,
+        )
+        # Re-projecting the inverted points around the same origin scales radially by
+        # ~1 - r^2 / (2 a_wgs^2) (~2.4e-4 at r = 140 km) due to projecting z_enu=0 onto h_ellip=0
+        np.testing.assert_allclose(enu_re[:, :2], xy_m, rtol=3e-4, atol=1e-3)
+
+    def test_empty_and_invalid_shapes(self):
+        empty_lat, empty_lon = local_en_to_latlon(np.empty((0, 2), dtype=np.float64), 13.4, -101.7)
+        assert empty_lat.shape == (0,)
+        assert empty_lon.shape == (0,)
+
+        with pytest.raises(ValueError, match="shape"):
+            local_en_to_latlon([1000.0, 2000.0], 13.4, -101.7)
+        with pytest.raises(ValueError, match="shape"):
+            local_en_to_latlon(np.zeros((3, 3)), 13.4, -101.7)

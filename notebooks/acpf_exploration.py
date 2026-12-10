@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.25.2"
+__generated_with = "0.26.1"
 app = marimo.App(
     width="medium",
     app_title="ACPF Explorer",
@@ -29,9 +29,11 @@ def _():
         build_sensor_reliability_table,
         build_storage_cancellation_chart,
         compute_kpis,
+        step_index,
     )
     from perimeter_flux.config import (
         ACPFConfig,
+        ErrorBar,
         InterpolationMethod,
         WindMode,
     )
@@ -45,6 +47,7 @@ def _():
     return (
         ACAPULCO_EDDY_VERTICES,
         ACPFConfig,
+        ErrorBar,
         IDL_EQUATOR_EDDY_VERTICES,
         InterpolationMethod,
         SCENARIO_NAMES,
@@ -60,6 +63,7 @@ def _():
         math,
         mo,
         pl,
+        step_index,
         summarize_window,
         timedelta,
     )
@@ -75,11 +79,10 @@ def _(mo):
     - **Storage-adjusted CDRR**: $\Phi_{\text{net}} = \Phi_{\text{lat}} + \Phi_{\text{stor}}$ cancels transient synoptic-front advection spikes.
     - **Ordered `ErrorBar` severity**: `stable < unstable_wind_or_mblh < co2_sensor_discrepancy < two_asv_extrapolated < insufficient_asvs`.
     """)
-    return
 
 
 @app.cell(hide_code=True)
-def _(InterpolationMethod, SCENARIO_NAMES, WindMode, mo):
+def _(ErrorBar, InterpolationMethod, SCENARIO_NAMES, WindMode, mo):
     scenario_dropdown = mo.ui.dropdown(
         options=list(SCENARIO_NAMES),
         value="combined_showcase",
@@ -111,6 +114,19 @@ def _(InterpolationMethod, SCENARIO_NAMES, WindMode, mo):
         value="6 hr",
         label="Rolling Window τ_win:",
     )
+    max_error_bar_dropdown = mo.ui.dropdown(
+        options={
+            eb.value: eb.value
+            for eb in (
+                ErrorBar.STABLE,
+                ErrorBar.UNSTABLE_WIND_OR_MBLH,
+                ErrorBar.CO2_SENSOR_DISCREPANCY,
+                ErrorBar.TWO_ASV_EXTRAPOLATED,
+            )
+        },
+        value=ErrorBar.TWO_ASV_EXTRAPOLATED.value,
+        label="Max ErrorBar in Window/KPI:",
+    )
 
     co2_diff_slider = mo.ui.slider(
         start=0.5,
@@ -140,6 +156,20 @@ def _(InterpolationMethod, SCENARIO_NAMES, WindMode, mo):
         value=0.25,
         label="Max Rel MBLH Change η_H,max:",
     )
+    diamond_offset_slider = mo.ui.slider(
+        start=0.10,
+        stop=0.50,
+        step=0.05,
+        value=0.50,
+        label="2-ASV Diamond Offset ξ_diam:",
+    )
+    extrap_wind_angle_slider = mo.ui.slider(
+        start=15.0,
+        stop=90.0,
+        step=5.0,
+        value=45.0,
+        label="Max 2-ASV Wind Angle β_w,max (°):",
+    )
 
     mo.vstack([
         mo.md("### Controls & QA Thresholds"),
@@ -150,12 +180,20 @@ def _(InterpolationMethod, SCENARIO_NAMES, WindMode, mo):
                 interp_dropdown,
                 wind_mode_dropdown,
                 window_dropdown,
+                max_error_bar_dropdown,
             ],
             justify="start",
             wrap=True,
         ),
         mo.hstack(
-            [co2_diff_slider, constancy_slider, wind_dir_slider, mblh_rel_slider],
+            [
+                co2_diff_slider,
+                constancy_slider,
+                wind_dir_slider,
+                mblh_rel_slider,
+                diamond_offset_slider,
+                extrap_wind_angle_slider,
+            ],
             justify="start",
             wrap=True,
         ),
@@ -163,8 +201,11 @@ def _(InterpolationMethod, SCENARIO_NAMES, WindMode, mo):
     return (
         co2_diff_slider,
         constancy_slider,
+        diamond_offset_slider,
         eddy_location_dropdown,
+        extrap_wind_angle_slider,
         interp_dropdown,
+        max_error_bar_dropdown,
         mblh_rel_slider,
         scenario_dropdown,
         wind_dir_slider,
@@ -177,15 +218,19 @@ def _(InterpolationMethod, SCENARIO_NAMES, WindMode, mo):
 def _(
     ACAPULCO_EDDY_VERTICES,
     ACPFConfig,
+    ErrorBar,
     IDL_EQUATOR_EDDY_VERTICES,
     InterpolationMethod,
     WindMode,
     co2_diff_slider,
     compute_acpf,
     constancy_slider,
+    diamond_offset_slider,
     eddy_location_dropdown,
+    extrap_wind_angle_slider,
     generate_scenario,
     interp_dropdown,
+    max_error_bar_dropdown,
     mblh_rel_slider,
     scenario_dropdown,
     summarize_window,
@@ -211,13 +256,17 @@ def _(
         min_wind_constancy=float(constancy_slider.value),
         max_wind_dir_change_deg=float(wind_dir_slider.value),
         max_mblh_rel_change=float(mblh_rel_slider.value),
+        diamond_offset_ratio=float(diamond_offset_slider.value),
+        max_extrapolated_wind_angle_deg=float(extrap_wind_angle_slider.value),
     )
+    max_eb = ErrorBar(max_error_bar_dropdown.value)
     acpf_result = compute_acpf(asv_df, met_df, config=config)
     window_summary = summarize_window(
         acpf_result.hourly,
         timedelta(hours=int(window_dropdown.value)),
+        max_error_bar=max_eb,
     )
-    return acpf_result, config, scenario_meta, window_summary
+    return acpf_result, config, max_eb, scenario_meta, window_summary
 
 
 @app.cell(hide_code=True)
@@ -226,12 +275,14 @@ def _(
     build_hourly_cdrr_chart,
     compute_kpis,
     math,
+    max_eb,
     mo,
     scenario_meta,
 ):
     kpis = compute_kpis(
         acpf_result.hourly,
         expected_cdrr_tco2_hr=scenario_meta.expected_cdrr_tco2_hr,
+        max_error_bar=max_eb,
     )
 
     def _fmt(val):
@@ -254,30 +305,70 @@ def _(
         mo.md(f"### 1. Hourly CDRR & `ErrorBar` Overview — `{scenario_meta.name}`"),
         mo.md(
             f"*{scenario_meta.description}*\n\n"
-            f"- **Periods**: {kpis['n_periods']} total, **{kpis['n_stable']}** `stable`\n"
-            f"- **Mean Stable Lateral CDRR (Φ_lat)**: {_fmt(kpis['mean_stable_lateral_cdrr'])} | "
-            f"**Mean Stable Net CDRR (Φ_net)**: {_fmt(kpis['mean_stable_net_cdrr'])}{gt_line}"
+            f"- **Periods**: {kpis['n_periods']} total, **{kpis['n_stable']}** `stable`, "
+            f"**{kpis['n_included']}** `<= {max_eb.value}`\n"
+            f"- **Mean Included Lateral CDRR (Φ_lat)**: {_fmt(kpis['mean_included_lateral_cdrr'])} | "
+            f"**Mean Included Net CDRR (Φ_net)**: {_fmt(kpis['mean_included_net_cdrr'])}{gt_line}"
         ),
         mo.ui.altair_chart(hourly_chart, chart_selection=False, legend_selection=False),
     ])
-    return
 
 
 @app.cell(hide_code=True)
-def _(acpf_result, mo):
-    max_idx = max(acpf_result.hourly.height - 1, 0)
+def _(acpf_result, mo, step_index):
+    max_hour_idx = max(acpf_result.hourly.height - 1, 0)
+    get_hour_idx, set_hour_idx = mo.state(min(max_hour_idx // 2, max_hour_idx))
+
+    def _step_hour(delta: int) -> None:
+        current = get_hour_idx()
+        nxt = step_index(current, delta, max_idx=max_hour_idx)
+        if nxt != current:
+            set_hour_idx(nxt)
+
+    hour_prev_btn = mo.ui.button(
+        label=r"<",
+        on_click=lambda _: _step_hour(-1),
+        tooltip="Previous hour (-1)",
+    )
+    hour_next_btn = mo.ui.button(
+        label=r"\>",
+        on_click=lambda _: _step_hour(1),
+        tooltip="Next hour (+1)",
+    )
+    return (
+        get_hour_idx,
+        hour_next_btn,
+        hour_prev_btn,
+        max_hour_idx,
+        set_hour_idx,
+    )
+
+
+@app.cell(hide_code=True)
+def _(get_hour_idx, max_hour_idx, mo, set_hour_idx):
     hour_slider = mo.ui.slider(
         start=0,
-        stop=max_idx,
+        stop=max_hour_idx,
         step=1,
-        value=min(max_idx // 2, max_idx),
+        value=get_hour_idx(),
+        on_change=lambda v: set_hour_idx(int(v)) if v is not None else None,
+        show_value=True,
         label="Selected Hour Index:",
     )
+    return (hour_slider,)
+
+
+@app.cell(hide_code=True)
+def _(hour_next_btn, hour_prev_btn, hour_slider, mo):
     mo.vstack([
         mo.md("### 2. Selected-Hour Polygon, Outward Normals & Per-Edge Flux Map"),
-        hour_slider,
+        mo.hstack(
+            [hour_slider, hour_prev_btn, hour_next_btn],
+            justify="start",
+            align="center",
+            gap=0.5,
+        ),
     ])
-    return (hour_slider,)
 
 
 @app.cell(hide_code=True)
@@ -306,7 +397,6 @@ def _(acpf_result, build_polygon_flux_map, hour_slider, mo, pl):
             mo.ui.table(sel_edges, pagination=False),
         ])
     _poly_output
-    return
 
 
 @app.cell(hide_code=True)
@@ -316,7 +406,6 @@ def _(acpf_result, build_storage_cancellation_chart, mo, window_summary):
         mo.md("### 3. Storage-Term Cancellation Panel (Φ_lat, Φ_stor, Φ_net, Rolling τ_win)"),
         mo.ui.altair_chart(storage_chart, chart_selection=False, legend_selection=False),
     ])
-    return
 
 
 @app.cell(hide_code=True)
@@ -337,7 +426,6 @@ def _(
         mo.ui.altair_chart(co2_chart, chart_selection=False, legend_selection=False),
         mo.ui.table(reliability_table, pagination=False),
     ])
-    return
 
 
 if __name__ == "__main__":

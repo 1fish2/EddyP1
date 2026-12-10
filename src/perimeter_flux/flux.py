@@ -8,12 +8,18 @@ Dual-Sensor CO2 Reconciliation (Section 5.1)
 - Single finite: fall back to the finite sensor, ``delta_c_i = +inf``, flagged.
 - Flagged iff one sensor missing or ``delta_c_i > max_co2_sensor_diff_ppm``.
 
-Convex Hull & Outward Normals (Sections 5.2 - 5.3)
---------------------------------------------------
+Convex Hull, Diamond Extrapolation & Outward Normals (Sections 5.2, 5.3, 5.6)
+-----------------------------------------------------------------------------
 - Project valid ASVs to local WGS 84 East-North meters ``p_i = (x_i, y_i)``.
-- Construct 2D ``scipy.spatial.ConvexHull(P)`` (CCW vertices, never ``"QJ"``).
-- Rotate CCW ``hull.vertices`` so the alphabetically smallest hull ``asv_id`` is
-  index 0.
+- Regular hull (``N_tot >= 3``, rank 2, ``A_hull >= A_min``, ``Q_iso >= Q_iso,min``):
+  construct 2D ``scipy.spatial.ConvexHull(P)`` (CCW vertices, never ``"QJ"``) and
+  rotate CCW ``hull.vertices`` so the alphabetically smallest hull ``asv_id`` is index 0.
+- Diamond extrapolation (``N_tot == 2`` or degenerate ``N_tot >= 3`` line/sliver):
+  select the furthest real ASV pair ``(p_1, p_2)`` with ``id_1 < id_2`` and span
+  ``d_12 = ||p_2 - p_1||_2``. If ``A_diam = xi_diam * d_12^2 < A_min``, classify as
+  ``INSUFFICIENT_ASVS``; otherwise insert two midpoint-interpolated pseudo-ASVs
+  ``*{id_1}-{id_2}`` and ``*{id_2}-{id_1}`` at perpendicular offset ``xi_diam * d_12``
+  from ``p_mid``, gating finite flux on wind-to-chord angle ``beta_w <= beta_w,max``.
 - For CCW edge ``e: e_0 -> e_1`` with ``(dx, dy) = p_{e1} - p_{e0}`` and length
   ``L_e = hypot(dx, dy)``, outward unit normal is ``n_e = (dy / L_e, -dx / L_e)``.
 
@@ -42,14 +48,17 @@ from perimeter_flux.config import (
     DEFAULT_T_AIR_K,
     DRY_AIR_GAS_CONSTANT,
     KG_PER_S_TO_T_PER_HR,
+    MIN_WIND_SPEED_EPS,
     MOLAR_MASS_CO2_KG,
+    PSEUDO_ASV_PREFIX,
     STANDARD_GRAVITY,
     UNIVERSAL_GAS_CONSTANT,
     ACPFConfig,
     ErrorBar,
     WindMode,
+    is_pseudo_asv_id,
 )
-from perimeter_flux.geodesy import project_latlon_to_local_en
+from perimeter_flux.geodesy import local_en_to_latlon, project_latlon_to_local_en
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,6 +200,18 @@ def _resolve_met_param(name: str, value: float | None, default: float) -> float:
     return fval
 
 
+@dataclass(frozen=True, slots=True)
+class _HullVertex:
+    """Internal CCW perimeter vertex (real ASV or extrapolated pseudo-ASV)."""
+
+    asv_id: str
+    x_m: float
+    y_m: float
+    co2_ppm: float
+    u_wind: float
+    v_wind: float
+
+
 _DEFAULT_CONFIG = ACPFConfig()
 
 
@@ -211,9 +232,14 @@ def compute_period_flux(
     if config.wind_mode is WindMode.EXTERNAL and external_wind is None:
         raise ValueError("external_wind is required when config.wind_mode is WindMode.EXTERNAL.")
 
-    # Check for duplicate ASV IDs across input observations
+    # Check for reserved pseudo-ASV prefix and duplicate ASV IDs across input observations
     seen_ids: set[str] = set()
     for obs in observations:
+        if is_pseudo_asv_id(obs.asv_id):
+            raise ValueError(
+                f"asv_id starting with {PSEUDO_ASV_PREFIX!r} is reserved for extrapolated "
+                f"pseudo-ASVs: {obs.asv_id!r}."
+            )
         if obs.asv_id in seen_ids:
             raise ValueError(f"Duplicate asv_id in observations: {obs.asv_id!r}.")
         seen_ids.add(obs.asv_id)
@@ -256,7 +282,7 @@ def compute_period_flux(
     if n_total > 0:
         lats = np.array([r[0].latitude for r in reconciled], dtype=np.float64)
         lons = np.array([r[0].longitude for r in reconciled], dtype=np.float64)
-        xy_m, _, _ = project_latlon_to_local_en(lats, lons)
+        xy_m, origin_lat_deg, origin_lon_deg = project_latlon_to_local_en(lats, lons)
 
         u_arr = np.array([r[0].u_wind for r in reconciled], dtype=np.float64)
         v_arr = np.array([r[0].v_wind for r in reconciled], dtype=np.float64)
@@ -281,6 +307,8 @@ def compute_period_flux(
         flagged_ids = tuple(r[0].asv_id for r in reconciled if r[5])
     else:
         xy_m = np.empty((0, 2), dtype=np.float64)
+        origin_lat_deg = nan
+        origin_lon_deg = nan
         u_arr = np.empty((0,), dtype=np.float64)
         v_arr = np.empty((0,), dtype=np.float64)
         c_arr = np.empty((0,), dtype=np.float64)
@@ -293,8 +321,11 @@ def compute_period_flux(
         max_co2_diff = nan
         flagged_ids = ()
 
-    def _build_asv_details(hull_set: set[int]) -> tuple[ASVPeriodDetail, ...]:
-        return tuple(
+    def _build_asv_details(
+        hull_set: set[int],
+        extra_details: Sequence[ASVPeriodDetail] = (),
+    ) -> tuple[ASVPeriodDetail, ...]:
+        real_details = (
             ASVPeriodDetail(
                 asv_id=obs.asv_id,
                 latitude=float(obs.latitude),
@@ -314,6 +345,7 @@ def compute_period_flux(
             )
             for idx, (obs, c1, c2, c_i, diff_i, flagged_i) in enumerate(reconciled)
         )
+        return (*real_details, *extra_details)
 
     def _degraded_result(
         error_bar: ErrorBar,
@@ -369,44 +401,200 @@ def compute_period_flux(
 
     if n_total < 2:
         return _degraded_result(ErrorBar.INSUFFICIENT_ASVS, h_eff=h_eff)
-    if n_total == 2:
-        return _degraded_result(ErrorBar.TWO_ASV_EXTRAPOLATED, h_eff=h_eff)
 
-    # Collinearity and convex hull construction (Section 5.2, never use Qhull "QJ")
-    centered = xy_m - np.mean(xy_m, axis=0, keepdims=True)
-    if int(np.linalg.matrix_rank(centered)) < 2:
-        return _degraded_result(ErrorBar.TWO_ASV_EXTRAPOLATED, h_eff=h_eff)
+    # Attempt regular 2D ConvexHull when N_tot >= 3 (Section 5.2, never use Qhull "QJ")
+    hull: ConvexHull | None = None
+    hull_area_m2 = nan
+    hull_perimeter_m = nan
+    hull_compactness = nan
+    if n_total >= 3:
+        centered = xy_m - np.mean(xy_m, axis=0, keepdims=True)
+        if int(np.linalg.matrix_rank(centered)) >= 2:
+            try:
+                cand_hull = ConvexHull(xy_m)
+            except QhullError:
+                cand_hull = None
+            if cand_hull is not None:
+                cand_area = float(cand_hull.volume)  # 2D area in SciPy ConvexHull
+                cand_perim = float(cand_hull.area)  # 1D perimeter in SciPy ConvexHull
+                cand_comp = (
+                    (4.0 * math.pi * cand_area) / (cand_perim * cand_perim)
+                    if cand_perim > 0.0
+                    else 0.0
+                )
+                if (
+                    cand_area >= config.min_hull_area_m2
+                    and cand_comp >= config.min_hull_compactness
+                ):
+                    hull = cand_hull
+                    hull_area_m2 = cand_area
+                    hull_perimeter_m = cand_perim
+                    hull_compactness = cand_comp
 
-    try:
-        hull = ConvexHull(xy_m)
-    except QhullError:
-        return _degraded_result(ErrorBar.TWO_ASV_EXTRAPOLATED, h_eff=h_eff)
+    pseudo_asv_details: tuple[ASVPeriodDetail, ...] = ()
+    wind_misaligned = False
+    is_extrapolated = hull is None
 
-    hull_area_m2 = float(hull.volume)  # 2D area in SciPy ConvexHull
-    hull_perimeter_m = float(hull.area)  # 1D perimeter in SciPy ConvexHull
-    hull_compactness = (
-        (4.0 * math.pi * hull_area_m2) / (hull_perimeter_m * hull_perimeter_m)
-        if hull_perimeter_m > 0.0
-        else 0.0
-    )
+    if hull is not None:
+        # Rotate guaranteed-CCW hull.vertices so alphabetically smallest hull asv_id is vertex 0
+        raw_hull_idx = hull.vertices
+        min_pos = min(
+            range(len(raw_hull_idx)),
+            key=lambda pos: reconciled[int(raw_hull_idx[pos])][0].asv_id,
+        )
+        hull_idx_list = [int(idx) for idx in np.roll(raw_hull_idx, -min_pos)]
+        real_hull_set = set(hull_idx_list)
+        hull_vertices = [
+            _HullVertex(
+                asv_id=reconciled[idx][0].asv_id,
+                x_m=float(xy_m[idx, 0]),
+                y_m=float(xy_m[idx, 1]),
+                co2_ppm=float(c_arr[idx]),
+                u_wind=float(u_arr[idx]),
+                v_wind=float(v_arr[idx]),
+            )
+            for idx in hull_idx_list
+        ]
+    else:
+        # Diamond extrapolation for N_tot == 2 or degenerate N_tot >= 3 line/sliver (Section 5.6)
+        best_i1, best_i2 = 0, 1
+        best_d2 = -1.0
+        for i in range(n_total):
+            xi_m = float(xy_m[i, 0])
+            yi_m = float(xy_m[i, 1])
+            for j in range(i + 1, n_total):
+                ddx = float(xy_m[j, 0]) - xi_m
+                ddy = float(xy_m[j, 1]) - yi_m
+                d2 = ddx * ddx + ddy * ddy
+                if d2 > best_d2:
+                    best_d2 = d2
+                    best_i1, best_i2 = i, j
 
-    if hull_area_m2 < config.min_hull_area_m2 or hull_compactness < config.min_hull_compactness:
-        return _degraded_result(
-            ErrorBar.TWO_ASV_EXTRAPOLATED,
-            h_eff=h_eff,
-            hull_area_m2=hull_area_m2,
-            hull_perimeter_m=hull_perimeter_m,
-            hull_compactness=hull_compactness,
+        xi = config.diamond_offset_ratio
+        hull_area_m2 = xi * best_d2
+        if hull_area_m2 < config.min_hull_area_m2:
+            # Co-located or tightly rafted cluster (< 2 distinct perimeter stations)
+            return _degraded_result(ErrorBar.INSUFFICIENT_ASVS, h_eff=h_eff)
+
+        x_a, y_a = float(xy_m[best_i1, 0]), float(xy_m[best_i1, 1])
+        x_b, y_b = float(xy_m[best_i2, 0]), float(xy_m[best_i2, 1])
+        chord_dx = x_b - x_a
+        chord_dy = y_b - y_a
+        d12 = math.hypot(chord_dx, chord_dy)
+        hull_perimeter_m = 4.0 * d12 * math.hypot(0.5, xi)
+        hull_compactness = (math.pi * xi) / (1.0 + 4.0 * xi * xi)
+
+        id_1 = reconciled[best_i1][0].asv_id
+        id_2 = reconciled[best_i2][0].asv_id
+        pseudo_id_12 = f"{PSEUDO_ASV_PREFIX}{id_1}-{id_2}"
+        pseudo_id_21 = f"{PSEUDO_ASV_PREFIX}{id_2}-{id_1}"
+
+        mid_x = 0.5 * (x_a + x_b)
+        mid_y = 0.5 * (y_a + y_b)
+        # CCW diamond: id_1 -> *id_1-id_2 (right of chord) -> id_2 -> *id_2-id_1 (left of chord)
+        p12_x = mid_x + xi * chord_dy
+        p12_y = mid_y - xi * chord_dx
+        p21_x = mid_x - xi * chord_dy
+        p21_y = mid_y + xi * chord_dx
+
+        c_star = 0.5 * (float(c_arr[best_i1]) + float(c_arr[best_i2]))
+        u_star = 0.5 * (float(u_arr[best_i1]) + float(u_arr[best_i2]))
+        v_star = 0.5 * (float(v_arr[best_i1]) + float(v_arr[best_i2]))
+
+        p_lats, p_lons = local_en_to_latlon(
+            np.array([[p12_x, p12_y], [p21_x, p21_y]], dtype=np.float64),
+            origin_lat_deg,
+            origin_lon_deg,
+        )
+        pseudo_asv_details = (
+            ASVPeriodDetail(
+                asv_id=pseudo_id_12,
+                latitude=float(p_lats[0]),
+                longitude=float(p_lons[0]),
+                x_m=p12_x,
+                y_m=p12_y,
+                on_hull=True,
+                co2_1=c_star,
+                co2_2=c_star,
+                co2_ppm=c_star,
+                co2_sensor_diff_ppm=nan,
+                co2_sensor_flagged=False,
+                u_wind=u_star,
+                v_wind=v_star,
+                wind_constancy=nan,
+                asv_drift_speed_m_s=nan,
+            ),
+            ASVPeriodDetail(
+                asv_id=pseudo_id_21,
+                latitude=float(p_lats[1]),
+                longitude=float(p_lons[1]),
+                x_m=p21_x,
+                y_m=p21_y,
+                on_hull=True,
+                co2_1=c_star,
+                co2_2=c_star,
+                co2_ppm=c_star,
+                co2_sensor_diff_ppm=nan,
+                co2_sensor_flagged=False,
+                u_wind=u_star,
+                v_wind=v_star,
+                wind_constancy=nan,
+                asv_drift_speed_m_s=nan,
+            ),
         )
 
-    # Rotate guaranteed-CCW hull.vertices so alphabetically smallest hull asv_id is vertex 0
-    raw_hull_idx = hull.vertices
-    min_pos = min(range(len(raw_hull_idx)), key=lambda pos: reconciled[int(raw_hull_idx[pos])][0].asv_id)
-    hull_idx = np.roll(raw_hull_idx, -min_pos)
-    n_hull = int(hull_idx.size)
-    hull_start_asv_id = reconciled[int(hull_idx[0])][0].asv_id
+        # Wind-to-chord acute alignment check beta_w <= max_extrapolated_wind_angle_deg
+        align_u, align_v = (
+            (ext_u, ext_v) if config.wind_mode is WindMode.EXTERNAL else (mean_u, mean_v)
+        )
+        if math.hypot(align_u, align_v) > MIN_WIND_SPEED_EPS:
+            tx = chord_dx / d12
+            ty = chord_dy / d12
+            w_par = abs(align_u * tx + align_v * ty)
+            w_perp = abs(align_u * ty - align_v * tx)
+            beta_deg = math.degrees(math.atan2(w_perp, w_par))
+            wind_misaligned = beta_deg > config.max_extrapolated_wind_angle_deg
 
-    co2_ref = float(np.mean(c_arr[hull_idx]))
+        real_hull_set = {best_i1, best_i2}
+        hull_vertices = [
+            _HullVertex(
+                asv_id=id_1,
+                x_m=x_a,
+                y_m=y_a,
+                co2_ppm=float(c_arr[best_i1]),
+                u_wind=float(u_arr[best_i1]),
+                v_wind=float(v_arr[best_i1]),
+            ),
+            _HullVertex(
+                asv_id=pseudo_id_12,
+                x_m=p12_x,
+                y_m=p12_y,
+                co2_ppm=c_star,
+                u_wind=u_star,
+                v_wind=v_star,
+            ),
+            _HullVertex(
+                asv_id=id_2,
+                x_m=x_b,
+                y_m=y_b,
+                co2_ppm=float(c_arr[best_i2]),
+                u_wind=float(u_arr[best_i2]),
+                v_wind=float(v_arr[best_i2]),
+            ),
+            _HullVertex(
+                asv_id=pseudo_id_21,
+                x_m=p21_x,
+                y_m=p21_y,
+                co2_ppm=c_star,
+                u_wind=u_star,
+                v_wind=v_star,
+            ),
+        ]
+
+    n_hull = len(hull_vertices)
+    hull_start_asv_id = hull_vertices[0].asv_id
+
+    co2_ref = sum(v.co2_ppm for v in hull_vertices) / n_hull
     kappa = co2_mass_per_ppm_kg_m3(t_air, p_atm)
     flux_scale = KG_PER_S_TO_T_PER_HR * kappa * h_eff
 
@@ -415,10 +603,10 @@ def compute_period_flux(
     total_outward_flux = 0.0
 
     for edge_idx in range(n_hull):
-        i0 = int(hull_idx[edge_idx])
-        i1 = int(hull_idx[(edge_idx + 1) % n_hull])
-        x1, y1 = float(xy_m[i0, 0]), float(xy_m[i0, 1])
-        x2, y2 = float(xy_m[i1, 0]), float(xy_m[i1, 1])
+        v0 = hull_vertices[edge_idx]
+        v1 = hull_vertices[(edge_idx + 1) % n_hull]
+        x1, y1 = v0.x_m, v0.y_m
+        x2, y2 = v1.x_m, v1.y_m
         dx = x2 - x1
         dy = y2 - y1
         length_m = math.hypot(dx, dy)
@@ -428,8 +616,8 @@ def compute_period_flux(
         ny = -dx / length_m
 
         # Raw local edge wind divergence diagnostic D_w (always recorded)
-        w_loc_u = 0.5 * (float(u_arr[i0]) + float(u_arr[i1]))
-        w_loc_v = 0.5 * (float(v_arr[i0]) + float(v_arr[i1]))
+        w_loc_u = 0.5 * (v0.u_wind + v1.u_wind)
+        w_loc_v = 0.5 * (v0.v_wind + v1.v_wind)
         wind_divergence += (w_loc_u * nx + w_loc_v * ny) * length_m
 
         if config.wind_mode is WindMode.UNIFORM_MEAN:
@@ -440,16 +628,19 @@ def compute_period_flux(
             w_u, w_v = w_loc_u, w_loc_v
 
         w_dot_n = w_u * nx + w_v * ny
-        edge_co2 = 0.5 * (float(c_arr[i0]) + float(c_arr[i1]))
+        edge_co2 = 0.5 * (v0.co2_ppm + v1.co2_ppm)
         edge_co2_anom = edge_co2 - co2_ref
-        edge_flux = flux_scale * edge_co2_anom * w_dot_n * length_m
-        total_outward_flux += edge_flux
+        if wind_misaligned:
+            edge_flux = nan
+        else:
+            edge_flux = flux_scale * edge_co2_anom * w_dot_n * length_m
+            total_outward_flux += edge_flux
 
         edge_details.append(
             EdgeFluxDetail(
                 edge_idx=edge_idx,
-                start_asv_id=reconciled[i0][0].asv_id,
-                end_asv_id=reconciled[i1][0].asv_id,
+                start_asv_id=v0.asv_id,
+                end_asv_id=v1.asv_id,
                 x1_m=x1,
                 y1_m=y1,
                 x2_m=x2,
@@ -467,11 +658,15 @@ def compute_period_flux(
         )
 
     # Positive CDRR = net ocean CO2 uptake/removal = -outward flux
-    lateral_cdrr = -total_outward_flux
-    lateral_cdrr_per_km2 = lateral_cdrr / (hull_area_m2 * 1e-6)
+    if wind_misaligned:
+        lateral_cdrr = nan
+        lateral_cdrr_per_km2 = nan
+    else:
+        lateral_cdrr = -total_outward_flux
+        lateral_cdrr_per_km2 = lateral_cdrr / (hull_area_m2 * 1e-6)
 
     # Worst-severity Stage 2 ErrorBar classification
-    error_bar = ErrorBar.STABLE
+    error_bar = ErrorBar.TWO_ASV_EXTRAPOLATED if is_extrapolated else ErrorBar.STABLE
     if math.isfinite(wind_constancy_min) and wind_constancy_min < config.min_wind_constancy:
         error_bar = max(error_bar, ErrorBar.UNSTABLE_WIND_OR_MBLH)
     if flagged_ids:
@@ -502,5 +697,5 @@ def compute_period_flux(
         flagged_co2_asv_ids=flagged_ids,
         max_asv_drift_speed_m_s=max_drift,
         edges=tuple(edge_details),
-        asv_details=_build_asv_details(set(hull_idx.tolist())),
+        asv_details=_build_asv_details(real_hull_set, pseudo_asv_details),
     )

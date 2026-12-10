@@ -91,6 +91,62 @@ class TestAltairChartBuildersAcrossScenarios:
         assert "Interior" in datasets_json
         assert "Hull" in datasets_json
 
+    def test_two_asv_diamond_polygon_map_distinguishes_pseudo_asvs_and_sensor_qa_excludes_them(self):
+        asv_df, met_df, meta = generate_scenario("two_asv_diamond")
+        res = compute_acpf(asv_df, met_df)
+        mid_period = res.hourly["period_start"][res.hourly.height // 2]
+
+        poly_chart = build_polygon_flux_map(
+            res.edges, res.aligned_asvs, res.hourly, selected_period=mid_period
+        )
+        poly_spec = _assert_valid_vegalite_json(poly_chart)
+        poly_datasets = json.dumps(poly_spec.get("datasets", {}))
+        assert "*Oshen1-Oshen2" in poly_datasets
+        assert "*Oshen2-Oshen1" in poly_datasets
+        assert "Pseudo-ASV" in poly_datasets
+        assert "Hull" in poly_datasets
+
+        # Dual-sensor QA table and chart must exclude synthetic * pseudo-ASVs
+        rel_table = build_sensor_reliability_table(res.aligned_asvs)
+        assert rel_table["asv_id"].to_list() == ["Oshen1", "Oshen2"]
+
+        co2_spec = _assert_valid_vegalite_json(build_co2_sensor_comparison_chart(res.aligned_asvs))
+        co2_datasets = json.dumps(co2_spec.get("datasets", {}))
+        assert "*Oshen" not in co2_datasets
+        assert "Oshen1" in co2_datasets
+        assert "Oshen2" in co2_datasets
+
+        # KPI summary with max_error_bar=TWO_ASV_EXTRAPOLATED includes all 2-ASV diamond periods
+        kpis = compute_kpis(
+            res.hourly,
+            expected_cdrr_tco2_hr=meta.expected_cdrr_tco2_hr,
+            max_error_bar=ErrorBar.TWO_ASV_EXTRAPOLATED,
+        )
+        assert kpis["n_stable"] == 0
+        assert kpis["n_included"] == meta.n_hours
+        assert kpis["mean_included_net_cdrr"] is not None
+        assert math.isfinite(float(kpis["mean_included_net_cdrr"]))
+        assert kpis["mean_net_error_tco2_hr"] is not None
+        assert abs(float(kpis["mean_net_error_tco2_hr"])) < 1e-7
+
+        # Misaligned wind (> max_extrapolated_wind_angle_deg) produces NaN edge fluxes that still render cleanly
+        strict_res = compute_acpf(
+            asv_df.with_columns(
+                pl.col("v_wind").alias("u_wind"),
+                (-pl.col("u_wind")).alias("v_wind"),
+            ),
+            met_df,
+        )
+        assert strict_res.hourly["lateral_cdrr_tco2_hr"].is_nan().all()
+        _assert_valid_vegalite_json(
+            build_polygon_flux_map(
+                strict_res.edges,
+                strict_res.aligned_asvs,
+                strict_res.hourly,
+                selected_period=mid_period,
+            )
+        )
+
     def test_idl_equator_scenario_renders_cleanly(self):
         asv_df, met_df, meta = generate_scenario(
             "steady_drawdown", vertices=IDL_EQUATOR_EDDY_VERTICES
@@ -198,7 +254,9 @@ class TestSummaryTablesAndNotebookIntegrity:
         assert len(co2_fields) == len(set(co2_fields)), f"Duplicate legends: {co2_fields}"
 
     def test_marimo_notebook_exists_and_is_valid_app(self):
-        nb_path = Path(__file__).parent.parent.parent / "notebooks" / "acpf_exploration.py"
+        repo_root = Path(__file__).parent.parent.parent
+        assert not (repo_root / "acpf_exploration.py").exists()
+        nb_path = repo_root / "notebooks" / "acpf_exploration.py"
         assert nb_path.exists()
         source = nb_path.read_text(encoding="utf-8")
         assert "marimo.App" in source
@@ -208,3 +266,101 @@ class TestSummaryTablesAndNotebookIntegrity:
         assert "build_co2_sensor_comparison_chart" in source
         # Every mo.ui.altair_chart call must disable auto legend_selection on composite charts
         assert source.count("mo.ui.altair_chart(") == source.count("legend_selection=False")
+
+    def test_step_index_clamps_within_bounds(self):
+        from perimeter_flux.charts import step_index
+
+        assert step_index(5, 1, max_idx=10) == 6
+        assert step_index(5, -1, max_idx=10) == 4
+        assert step_index(0, -1, max_idx=10) == 0
+        assert step_index(10, 1, max_idx=10) == 10
+        assert step_index(0, -1, max_idx=0) == 0
+        assert step_index(0, 1, max_idx=0) == 0
+        assert step_index(3, -5, min_idx=2, max_idx=8) == 2
+        assert step_index(3, 10, min_idx=2, max_idx=8) == 8
+        with pytest.raises(ValueError, match="max_idx"):
+            step_index(0, 1, min_idx=5, max_idx=3)
+
+    def test_hour_slider_stepper_buttons_increment_decrement_and_render_right_of_slider(self):
+        import importlib.util
+
+        repo_root = Path(__file__).parent.parent.parent
+        nb_path = repo_root / "notebooks" / "acpf_exploration.py"
+        spec = importlib.util.spec_from_file_location("acpf_exploration_nb", nb_path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        outputs, defs = module.app.run()
+
+        hour_slider = defs["hour_slider"]
+        hour_prev_btn = defs["hour_prev_btn"]
+        hour_next_btn = defs["hour_next_btn"]
+        get_hour_idx = defs["get_hour_idx"]
+        max_hour_idx = defs["max_hour_idx"]
+
+        assert max_hour_idx > 1
+        initial_idx = max_hour_idx // 2
+        assert hour_slider.value == initial_idx
+        assert get_hour_idx() == initial_idx
+
+        # Markdown-rendered button labels must decode to literal '<' and '>' (not empty blockquote)
+        import html
+        import re
+
+        def _decoded_label(elem_html: str) -> str:
+            match = re.search(r"data-label='([^']*)'", elem_html)
+            assert match is not None
+            return json.loads(html.unescape(match.group(1)))
+
+        prev_label_html = _decoded_label(hour_prev_btn.text)
+        next_label_html = _decoded_label(hour_next_btn.text)
+        assert "&lt;" in prev_label_html
+        assert "&gt;" in next_label_html
+        assert "blockquote" not in next_label_html.lower()
+
+        # Verify slider and buttons are defined in distinct cells so mo.state sync updates slider on click
+        graph = module.app._graph
+        slider_cells = graph.get_defining_cells("hour_slider")
+        prev_cells = graph.get_defining_cells("hour_prev_btn")
+        next_cells = graph.get_defining_cells("hour_next_btn")
+        assert slider_cells
+        assert prev_cells == next_cells
+        assert slider_cells.isdisjoint(prev_cells)
+
+        # Clicking '>' increments by 1; clicking '<' decrements by 1
+        hour_next_btn._update(1)
+        assert get_hour_idx() == initial_idx + 1
+        hour_prev_btn._update(1)
+        assert get_hour_idx() == initial_idx
+
+        # Dragging slider updates shared state, and buttons step & clamp from that value
+        hour_slider._update(0)
+        assert get_hour_idx() == 0
+        hour_prev_btn._update(2)
+        assert get_hour_idx() == 0
+        hour_next_btn._update(2)
+        assert get_hour_idx() == 1
+
+        hour_slider._update(max_hour_idx)
+        assert get_hour_idx() == max_hour_idx
+        hour_next_btn._update(3)
+        assert get_hour_idx() == max_hour_idx
+        hour_prev_btn._update(3)
+        assert get_hour_idx() == max_hour_idx - 1
+
+        # Panel 2 display output places '<' and '>' to the right of hour_slider
+        panel2_html = next(
+            (
+                out.text
+                for out in outputs
+                if hasattr(out, "text") and "2. Selected-Hour Polygon" in out.text
+            ),
+            None,
+        )
+        assert panel2_html is not None
+        slider_pos = panel2_html.find(hour_slider._id)
+        prev_pos = panel2_html.find(hour_prev_btn._id)
+        next_pos = panel2_html.find(hour_next_btn._id)
+        assert 0 <= slider_pos < prev_pos < next_pos
+

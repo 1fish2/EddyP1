@@ -130,9 +130,9 @@ flowchart LR
 | $K _ {\text{win}}$ | `window_periods` | count | Nominal integer number of $\Delta t$ aggregation steps in the window. |
 | $\mathcal{K} _ {\text{valid}},\thinspace \mathcal{K} _ {\text{net}}$ | `valid_lat`, `valid_net` | set | Subsets of period indices in $(t _ k - \tau _ {\text{win}},\thinspace t _ k]$ meeting the `ErrorBar` filter with finite $\Phi _ {\text{lat}}$ (count `n_periods_valid`) and additionally finite $\Phi _ {\text{stor}}$ $(\mathcal{K} _ {\text{net}} \subseteq \mathcal{K} _ {\text{valid}})$. |
 | $i$ | `asv_idx` | — | Index of a valid ASV in period $k$, $i \in \lbrace 0, \dots, N _ {\text{tot}} - 1 \rbrace$. |
-| $N _ {\text{tot}}$ | `n_asvs_total` | count | Number of valid ASVs with usable position, wind, and CO₂ in period $k$. |
-| $N _ {\text{hull}}$ | `n_asvs_hull` | count | Number of ASVs forming the outer CCW convex-hull boundary $(N _ {\text{hull}} \le N _ {\text{tot}})$. |
-| $e$ | `edge_idx` | — | Index of a CCW convex-hull edge from vertex $e$ to $(e + 1) \bmod N _ {\text{hull}}$, where vertex 0 has the alphabetically smallest `asv_id` on the hull. |
+| $N _ {\text{tot}}$ | `n_asvs_total` | count | Number of real valid ASVs with usable position, wind, and CO₂ in period $k$. |
+| $N _ {\text{hull}}$ | `n_asvs_hull` | count | Number of vertices forming the outer CCW perimeter polygon (where $N _ {\text{hull}} \le N _ {\text{tot}}$ on regular hulls, and `n_asvs_hull = 4` with 2 real + 2 `*` pseudo-ASVs under diamond extrapolation). |
+| $e$ | `edge_idx` | — | Index of a CCW perimeter edge from vertex $e$ to $(e + 1) \bmod N _ {\text{hull}}$, where vertex 0 has the alphabetically smallest real `asv_id` on the hull. |
 
 ### 2.2 Geodesy & Polygon Geometry
 
@@ -160,6 +160,8 @@ flowchart LR
 | $A _ {\text{hull}}$ | `hull_area_m2` | m² | Enclosed 2D polygon area (`hull.volume` in 2D `ConvexHull`). |
 | $Q _ {\text{iso}}$ | `hull_compactness` | 1 | Isoperimetric quotient (Polsby-Popper score, Section 5.2). |
 | $\hat{\mathbf{n}} _ e = (n _ {e,x}, n _ {e,y})^\top$ | `(normal_x, normal_y)` | 1 | Outward-pointing unit normal to CCW edge $e$ (Section 5.3). |
+| $d _ {12},\thinspace \hat{\mathbf{t}} _ {12}$ | `d12`, `(tx, ty)` | m, 1 | Euclidean chord length $\lVert \mathbf{p} _ {i _ 2} - \mathbf{p} _ {i _ 1} \rVert _ 2$ and unit chord vector between the two furthest real ASVs in diamond extrapolation (Section 5.6). |
+| $A _ {\text{diam}}$ | `hull_area_m2` | m² | Enclosed 2D area $\xi _ {\text{diam}} d _ {12}^2$ of the extrapolated 4-vertex diamond (Section 5.6). |
 
 ### 2.3 Wind, Motion, and CO₂ Measurements
 
@@ -175,6 +177,7 @@ flowchart LR
 | $s _ i(t),\thinspace \bar{s} _ {i,k}$ | `s_w`, `s_bar` | m s⁻¹ | Instantaneous scalar wind speed (Section 4.3) and its time-weighted period average on ASV $i$. |
 | $s _ {\text{poly},k}$ | `mean_wind_speed_m_s` | m s⁻¹ | Magnitude of the polygon-mean wind vector $\lVert \bar{\mathbf{w}} _ k \rVert _ 2$ in period $k$. |
 | $\theta _ {w,k},\thinspace \Delta \theta _ {w,k}$ | `theta_curr`, `wind_dir_delta_deg` | rad (table: deg) | Wind flow heading angle $\mathrm{atan2}(\bar{v} _ k, \bar{u} _ k) \in (-\pi, \pi]$ (CCW from East) and wrap-safe inter-period shift (Section 6.3). |
+| $\beta _ w$ | `beta_deg` | deg (math: rad) | Acute misalignment angle in `[0°, 90°]` between the active transport wind vector and the extrapolated diamond chord axis (Section 5.6). |
 | $r _ {\text{const},i,k}$ | `wind_constancy` | 1 | Intra-period wind vector constancy (Section 4.3; 1 = steady direction, 0 = complete turning cancellation). |
 | $D _ w$ | `wind_divergence_m2_s` | m² s⁻¹ | Raw discrete horizontal wind divergence around the hull using local per-ASV edge winds $\mathbf{w} _ {e,\text{local}}$. |
 | $c _ {i,1},\thinspace c _ {i,2}$ | `co2_1`, `co2_2` | ppm | Period-averaged dry-air CO₂ mole fractions (μmol mol⁻¹) from sensors 1 and 2 on ASV $i$. |
@@ -219,6 +222,9 @@ flowchart LR
 | $\Delta \theta _ {w,\max}$ | `max_wind_dir_change_deg` | deg (math: rad) | 30.0° maximum inter-period wind direction shift before flagging unstable wind. |
 | $\eta _ {w,\max}$ | `max_wind_speed_rel_change` | 1 | 0.35 (35%) maximum relative inter-period wind speed change. |
 | $\eta _ {H,\max}$ | `max_mblh_rel_change` | 1 | 0.25 (25%) maximum relative inter-period MBLH change. |
+| $\xi _ {\text{diam}}$ | `diamond_offset_ratio` | 1 | 0.5 perpendicular midpoint-to-pseudo-ASV offset ratio in `(0, 0.5]` relative to $d _ {12}$ (`DEFAULT_DIAMOND_OFFSET_RATIO`). |
+| $\beta _ {w,\max}$ | `max_extrapolated_wind_angle_deg` | deg | 45.0° maximum acute wind-to-chord misalignment angle in `(0°, 90°]` for diamond extrapolation (`DEFAULT_MAX_EXTRAPOLATED_WIND_ANGLE_DEG`). |
+| — | `PSEUDO_ASV_PREFIX` | — | `"*"` reserved prefix identifying extrapolated pseudo-ASV names (`"*{id_1}-{id_2}"`). |
 
 ### 2.6 Platform Kinematics & Boundary-Layer Reference Symbols (Sections 1 & 7)
 
@@ -299,7 +305,7 @@ Z _ i - Z _ 0
 \end{bmatrix}
 $$
 
-We take the horizontal components $\mathbf{p} _ i = (x _ i, y _ i)^\top$ in meters for 2D convex-hull geometry. Over a 200 km eddy diameter, flat tangent-plane horizontal distortion is $< 0.02$% (well below wind and MBLH uncertainties).
+We take the horizontal components $\mathbf{p} _ i = (x _ i, y _ i)^\top$ in meters for 2D convex-hull geometry. Over a 200 km eddy diameter, flat tangent-plane horizontal distortion is < 0.02% (well below wind and MBLH uncertainties). Conversely, `local_en_to_latlon` maps 2D tangent-plane coordinates $(x, y)$ back to WGS 84 geodetic coordinates (for extrapolated pseudo-ASVs and synthetic trajectories) via $\mathbf{X} = \mathbf{X} _ 0 + \mathbf{R} _ {\text{enu}}(\phi _ 0, \lambda _ 0)^\top (x, y, 0)^\top$ followed by Section 3.2.
 
 ---
 
@@ -398,24 +404,24 @@ An ASV is flagged for sensor discrepancy if one sensor is missing or $\delta c _
 
 ### 5.2 Convex Hull Construction, Canonical Ordering, and Degeneracy Checks
 
-Given $N _ {\text{tot}}$ valid ASVs projected to local EN coordinates $\lbrace \mathbf{p} _ i \rbrace$:
+Given $N _ {\text{tot}}$ valid real ASVs projected to local EN coordinates $\lbrace \mathbf{p} _ i \rbrace$ (input `asv_id` strings beginning with reserved prefix `"*"` are rejected):
 
-1. **Count checks**:
-   - If $N _ {\text{tot}} < 2$ or $H _ {\text{MBL}} \le 0$ or MBLH is NaN: return `NaN` flux with `ErrorBar.INSUFFICIENT_ASVS`.
-   - If $N _ {\text{tot}} = 2$: return `NaN` flux with `ErrorBar.TWO_ASV_EXTRAPOLATED` (extrapolation for `N = 2` deferred).
+1. **Count and meteorological pre-checks**:
+   - If $N _ {\text{tot}} < 2$, `EXTERNAL` wind is non-finite, or $H _ {\text{MBL}} \le 0$ / NaN: return `NaN` flux with `ErrorBar.INSUFFICIENT_ASVS`.
+   - If $N _ {\text{tot}} = 2$: invoke **Diamond Extrapolation** (Section 5.6).
 2. **Degeneracy check** (for $N _ {\text{tot}} \ge 3$):
-   - Compute centered points $\tilde{\mathbf{P}} = \mathbf{P} - \mathbf{1}\bar{\mathbf{p}}^\top$. If $\mathrm{rank}(\tilde{\mathbf{P}}) < 2$ or `scipy.spatial.ConvexHull(P)` raises `QhullError` (never use `"QJ"` random joggle), classify as `ErrorBar.TWO_ASV_EXTRAPOLATED` with `NaN` flux.
+   - Compute centered points $\tilde{\mathbf{P}} = \mathbf{P} - \mathbf{1}\bar{\mathbf{p}}^\top$. If $\mathrm{rank}(\tilde{\mathbf{P}}) < 2$ or `scipy.spatial.ConvexHull(P)` raises `QhullError` (never use `"QJ"` random joggle), invoke **Diamond Extrapolation** (Section 5.6).
    - Extract `hull = ConvexHull(P)`:
      - $A _ {\text{hull}}$ = `hull.volume` (m²)
      - $L _ {\text{perim}}$ = `hull.area` (m)
      - $Q _ {\text{iso}} = \dfrac{4\pi A _ {\text{hull}}}{L _ {\text{perim}}^2}$
-   - If $A _ {\text{hull}} < A _ {\min}$ or $Q _ {\text{iso}} < Q _ {\text{iso,min}}$, the array forms a degenerate sliver without an enclosing 2D perimeter; classify as `ErrorBar.TWO_ASV_EXTRAPOLATED` with `NaN` flux.
-3. **Canonical CCW rotation**:
+   - If $A _ {\text{hull}} < A _ {\min}$ or $Q _ {\text{iso}} < Q _ {\text{iso,min}}$, the array lacks a well-conditioned 2D hull; invoke **Diamond Extrapolation** (Section 5.6).
+3. **Canonical CCW rotation** (when the regular $N _ {\text{hull}} \ge 3$ hull passes step 2):
    - `hull.vertices` in 2D SciPy are guaranteed counterclockwise (CCW).
    - Find index $m$ in `hull.vertices` whose corresponding `asv_id` is **alphabetically smallest** (e.g., `"Oshen1"` before `"Oshen2"`), and cyclically shift `hull.vertices` so that vertex $m$ is at position 0.
-4. **Interior ASVs** $(N _ {\text{hull}} < N _ {\text{tot}})$:
-   - Only the $N _ {\text{hull}}$ boundary vertices form edges for the line integral.
-   - All $N _ {\text{tot}}$ valid ASVs still contribute to $\bar{\mathbf{w}} _ k$, $\bar{c} _ {\text{box},k}$, and dual-sensor QA diagnostics.
+4. **Interior ASVs and real-only physical statistics**:
+   - Only the $N _ {\text{hull}}$ perimeter vertices form edges for the line integral.
+   - Physical summary metrics (`n_asvs_total`, $\bar{\mathbf{w}} _ k$, $\bar{c} _ {\text{box},k}$, `wind_constancy_min`, `max_co2_sensor_diff_ppm`, `flagged_co2_asv_ids`, and `max_asv_drift_speed_m_s`) are always computed strictly across the real valid ASVs (never diluted by synthetic pseudo-ASVs).
 
 ### 5.3 Edge Lengths and Outward Unit Normals
 
@@ -499,6 +505,37 @@ $$
 \psi _ {\text{lat}} = \frac{\Phi _ {\text{lat}}}{A _ {\text{hull}} \times 10^{-6}}
 $$
 
+### 5.6 Two-ASV & Degenerate-Hull Diamond Extrapolation (`ErrorBar.TWO_ASV_EXTRAPOLATED`)
+
+When $N _ {\text{tot}} = 2$, or when $N _ {\text{tot}} \ge 3$ fails step 2 of Section 5.2 (collinear line, `QhullError`, sliver $Q _ {\text{iso}} < Q _ {\text{iso,min}}$, or $A _ {\text{hull}} < A _ {\min}$):
+
+- **Anchor selection & minimum-span guard**: Among real valid ASVs sorted alphabetically by `asv_id`, choose the furthest pair $(i _ 1, i _ 2)$ maximizing $d _ {12} = \lVert \mathbf{p} _ {i _ 2} - \mathbf{p} _ {i _ 1} \rVert _ 2$ (alphabetical tie-break guarantees `id_1 < id_2`). If the extrapolated diamond area $A _ {\text{diam}} = \xi _ {\text{diam}} d _ {12}^2 < A _ {\min}$ (including `d12 = 0`, e.g., co-located raft calibration), fewer than two distinct perimeter stations exist; return `NaN` flux with `ErrorBar.INSUFFICIENT_ASVS`.
+
+- **CCW 4-vertex diamond & midpoint pseudo-ASVs**: Let $\Delta \mathbf{p} = \mathbf{p} _ {i _ 2} - \mathbf{p} _ {i _ 1} = (\Delta x, \Delta y)^\top$, $\hat{\mathbf{t}} _ {12} = \Delta \mathbf{p} / d _ {12}$, and $\mathbf{p} _ {\text{mid}} = (\mathbf{p} _ {i _ 1} + \mathbf{p} _ {i _ 2}) / 2$. Place two pseudo-ASVs at perpendicular distance $\xi _ {\text{diam}} d _ {12}$ from $\mathbf{p} _ {\text{mid}}$ with midpoint-interpolated state $c^\ast = (c _ {i _ 1} + c _ {i _ 2}) / 2$ and $\mathbf{w}^\ast = (\mathbf{w} _ {i _ 1} + \mathbf{w} _ {i _ 2}) / 2$:
+
+  - Vertex 0 (`id_1`): $\mathbf{p} _ {i _ 1}$
+  - Vertex 1 (`"*{id_1}-{id_2}"`, right of chord): $\mathbf{p} _ {\text{mid}} + \xi _ {\text{diam}}(\Delta y, -\Delta x)^\top$
+  - Vertex 2 (`id_2`): $\mathbf{p} _ {i _ 2}$
+  - Vertex 3 (`"*{id_2}-{id_1}"`, left of chord): $\mathbf{p} _ {\text{mid}} + \xi _ {\text{diam}}(-\Delta y, \Delta x)^\top$
+
+  The diamond has area $A _ {\text{diam}} = \xi _ {\text{diam}} d _ {12}^2$, perimeter $4 d _ {12}(0.25 + \xi _ {\text{diam}}^2)^{1/2}$, and compactness $Q _ {\text{iso}} = \pi \xi _ {\text{diam}} / (1 + 4\xi _ {\text{diam}}^2)$ (uniquely maximized at `diamond_offset_ratio = 0.5`, yielding an inscribed square with $Q _ {\text{iso}} = \pi / 4$). Any intermediate real ASVs $(N _ {\text{tot}} \ge 3)$ remain `on_hull = False` while pseudo-ASVs are included in `aligned_asvs` (with `NaN` sensor-diff and constancy fields) for polygon visualization and excluded from sensor QA tables.
+
+- **Wind-to-chord alignment guard**: Let $\mathbf{w} _ {\text{align}}$ be $\mathbf{w} _ {\text{ext},k}$ in `EXTERNAL` mode and $\bar{\mathbf{w}} _ k$ otherwise. Whenever $\lVert \mathbf{w} _ {\text{align}} \rVert _ 2 > \epsilon _ w$, evaluate acute chord misalignment:
+
+$$
+\beta _ w = \mathrm{atan2}\negthinspace\left(\lvert w _ {\text{align},x}\hat{t} _ {12,y} - w _ {\text{align},y}\hat{t} _ {12,x} \rvert,\thinspace \lvert \mathbf{w} _ {\text{align}} \cdot \hat{\mathbf{t}} _ {12} \rvert\right) \in [0,\thinspace \pi / 2]
+$$
+
+  If $\beta _ w > \beta _ {w,\max}$, retain the diamond geometry diagnostics while returning `NaN` edge and lateral fluxes under `ErrorBar.TWO_ASV_EXTRAPOLATED`.
+
+- **Exact closed-form diamond flux & invariants**: Feeding the 4 CCW diamond vertices through Sections 5.3–5.5 yields $c _ {\text{ref}} = c^\ast$ and exact lateral removal rate:
+
+$$
+\Phi _ {\text{lat}} = \gamma _ {\text{unit}}\thinspace \kappa _ {\text{CO} _ 2}\thinspace H _ {\text{eff}}\thinspace (c _ {i _ 1} - c _ {i _ 2})(\mathbf{w} _ {\text{align}} \cdot \hat{\mathbf{t}} _ {12})(\xi _ {\text{diam}} d _ {12})
+$$
+
+  Dividing by $A _ {\text{diam}}$ makes areal flux density $\psi _ {\text{lat}}$ strictly independent of $\xi _ {\text{diam}}$. For `n_asvs_total = 2`, `PER_ASV` and `UNIFORM_MEAN` give identical $\Phi _ {\text{lat}}$ with raw 1D divergence $D _ w = \xi _ {\text{diam}} d _ {12} (\mathbf{w} _ {i _ 2} - \mathbf{w} _ {i _ 1}) \cdot \hat{\mathbf{t}} _ {12}$, while a wind-aligned plume rotated by $\beta _ w$ from the chord attenuates as $\cos^2\beta _ w$.
+
 ---
 
 ## 6. Stage 3: Multi-Period Continuity, Storage Term & Quality Classification (`pipeline.py`)
@@ -554,8 +591,8 @@ Each period receives a single ordered `ErrorBar` category (`StrEnum` backed by P
 | 0 | `stable` | $N _ {\text{hull}} \ge 3$, valid geometry, dual CO₂ sensors agree, and wind & MBLH meet all stability thresholds. | Computed |
 | 1 | `unstable_wind_or_mblh` | Any of: $\min _ i r _ {\text{const},i,k} < r _ {\text{const,min}}$; inter-period wind direction shift $\lvert \Delta \theta _ {w,k} \rvert > \Delta \theta _ {w,\max}$; relative wind speed change $\lvert \Delta s _ {\text{poly},k} \rvert / s _ {\text{poly},k} > \eta _ {w,\max}$ (with $\Delta$ denoting backward step difference); or relative MBLH change $\lvert \Delta H _ {\text{MBL},k} \rvert / H _ {\text{MBL},k} > \eta _ {H,\max}$. | Computed |
 | 2 | `co2_sensor_discrepancy` | Any valid ASV has one missing CO₂ sensor or $\delta c _ i > \delta _ {\text{CO} _ 2,\max}$. | Computed |
-| 3 | `two_asv_extrapolated` | $N _ {\text{tot}} = 2$, or $N _ {\text{tot}} \ge 3$ with collinear / degenerate hull (where $A _ {\text{hull}} < A _ {\min}$ or $Q _ {\text{iso}} < Q _ {\text{iso,min}}$). *(Extrapolation algorithm deferred.)* | `NaN` |
-| 4 | `insufficient_asvs` | $N _ {\text{tot}} < 2$, non-finite `EXTERNAL` wind, or missing / non-positive MBLH. | `NaN` |
+| 3 | `two_asv_extrapolated` | $N _ {\text{tot}} = 2$, or $N _ {\text{tot}} \ge 3$ with collinear / degenerate hull (where $A _ {\text{hull}} < A _ {\min}$ or $Q _ {\text{iso}} < Q _ {\text{iso,min}}$), with furthest-pair diamond $A _ {\text{diam}} \ge A _ {\min}$ (Section 5.6). | Computed if $\beta _ w \le \beta _ {w,\max}$ (or calm); `NaN` if $\beta _ w > \beta _ {w,\max}$ |
+| 4 | `insufficient_asvs` | $N _ {\text{tot}} < 2$, co-located / tightly clustered array $(A _ {\text{diam}} < A _ {\min})$, non-finite `EXTERNAL` wind, or missing / non-positive MBLH. | `NaN` |
 
 Inter-period wind direction change uses circular wrap-safe angle difference when periods `k - 1` and `k` are adjacent $(t _ k - t _ {k-1} = \Delta t)$ and both $s _ {\text{poly},k-1} > \epsilon _ w$ and $s _ {\text{poly},k} > \epsilon _ w$:
 
@@ -590,9 +627,9 @@ Items below catalog **post-collection mathematical and algorithmic refinements**
 4. **Spatially varying MBLH & top-of-MBL entrainment parameterization (5–20% over warm-core eddies)**:
    - Allow edge-specific effective column heights $H _ {\text{eff},e}$ coupled with dry-air continuity across spatially varying warm-core eddy boundary layers $(\nabla H _ {\text{MBL}} \ne \mathbf{0})$, and parameterize inversion entrainment flux $F _ {\text{top}} \propto w _ {\text{ent}}(c _ {\text{free}} - \bar{c} _ {\text{box}})$ where $w _ {\text{ent}} = \partial H _ {\text{MBL}}/\partial t + \mathbf{w} \cdot \nabla H _ {\text{MBL}} - w _ {\text{sub}}(H _ {\text{MBL}})$ using free-tropospheric reference $c _ {\text{free}}$ (e.g., OCO-2/3 or atmospheric background models).
 
-5. **Azimuthal-gap geometry QA & two-ASV (`N = 2`) baseline extrapolation**:
-   - Reject or downgrade lopsided hulls whose maximum centroid azimuthal gap $\Delta \vartheta _ {\max}$ exceeds 120°–150°.
-   - Implement the reserved `ErrorBar.TWO_ASV_EXTRAPOLATED` estimator using an explicit eddy cross-wind diameter model, wind-to-chord alignment cutoff, and inflated uncertainty multiplier.
+5. **Azimuthal-gap geometry QA & quantitative uncertainty multiplier for `TWO_ASV_EXTRAPOLATED`**:
+   - Reject or downgrade non-sliver lopsided hulls (with $N _ {\text{hull}} \ge 3$ passing $Q _ {\text{iso,min}}$) whose maximum centroid azimuthal gap $\Delta \vartheta _ {\max}$ exceeds 120°–150°.
+   - Attach an explicit quantitative uncertainty inflation factor to `ErrorBar.TWO_ASV_EXTRAPOLATED` diamond estimates (Section 5.6) to propagate unmeasured cross-chord plume width and $\cos^2\beta _ w$ alignment uncertainty into formal confidence intervals.
 
 6. **Passing-ship / point-plume spike filtering & AIS trajectory masking (20–200% transient removal)**:
    - Add a pre-Stage-1 median-absolute-deviation / rolling-kurtosis spike filter and optional upwind AIS vessel-plume mask to excise localized exhaust spikes that affect `co2_1` and `co2_2` identically.

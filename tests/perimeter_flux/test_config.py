@@ -11,7 +11,9 @@ import polars as pl
 import pytest
 
 from perimeter_flux.config import (
+    DEFAULT_DIAMOND_OFFSET_RATIO,
     DEFAULT_MAX_CO2_SENSOR_DIFF_PPM,
+    DEFAULT_MAX_EXTRAPOLATED_WIND_ANGLE_DEG,
     DEFAULT_MAX_INTERP_GAP,
     DEFAULT_MAX_MBLH_REL_CHANGE,
     DEFAULT_MAX_WIND_DIR_CHANGE_DEG,
@@ -28,6 +30,7 @@ from perimeter_flux.config import (
     MIN_WIND_SPEED_EPS,
     MOLAR_MASS_CO2_KG,
     MOLAR_MASS_DRY_AIR_KG,
+    PSEUDO_ASV_PREFIX,
     STANDARD_GRAVITY,
     UNIVERSAL_GAS_CONSTANT,
     WGS84_E2,
@@ -37,6 +40,7 @@ from perimeter_flux.config import (
     ErrorBar,
     InterpolationMethod,
     WindMode,
+    is_pseudo_asv_id,
 )
 
 
@@ -92,6 +96,16 @@ class TestConstants:
         assert DEFAULT_MAX_WIND_DIR_CHANGE_DEG == 30.0
         assert DEFAULT_MAX_WIND_SPEED_REL_CHANGE == 0.35
         assert DEFAULT_MAX_MBLH_REL_CHANGE == 0.25
+        assert DEFAULT_DIAMOND_OFFSET_RATIO == 0.5
+        assert DEFAULT_MAX_EXTRAPOLATED_WIND_ANGLE_DEG == 45.0
+
+    def test_pseudo_asv_prefix_and_helper(self):
+        assert PSEUDO_ASV_PREFIX == "*"
+        assert is_pseudo_asv_id("*Oshen1-Oshen2") is True
+        assert is_pseudo_asv_id("*Oshen2-Oshen1") is True
+        assert is_pseudo_asv_id("Oshen1") is False
+        assert is_pseudo_asv_id("Oshen1*Oshen2") is False
+        assert is_pseudo_asv_id("") is False
 
 
 class TestModeEnums:
@@ -251,6 +265,8 @@ class TestACPFConfig:
         assert cfg.max_wind_dir_change_deg == DEFAULT_MAX_WIND_DIR_CHANGE_DEG
         assert cfg.max_wind_speed_rel_change == DEFAULT_MAX_WIND_SPEED_REL_CHANGE
         assert cfg.max_mblh_rel_change == DEFAULT_MAX_MBLH_REL_CHANGE
+        assert cfg.diamond_offset_ratio == DEFAULT_DIAMOND_OFFSET_RATIO
+        assert cfg.max_extrapolated_wind_angle_deg == DEFAULT_MAX_EXTRAPOLATED_WIND_ANGLE_DEG
         assert cfg.default_t_air_k == DEFAULT_T_AIR_K
         assert cfg.default_p_atm_pa == DEFAULT_P_ATM_PA
 
@@ -275,6 +291,8 @@ class TestACPFConfig:
             max_wind_dir_change_deg=180.0,
             max_wind_speed_rel_change=0.5,
             max_mblh_rel_change=0.5,
+            diamond_offset_ratio=0.5,
+            max_extrapolated_wind_angle_deg=90.0,
             default_t_air_k=298.15,
             default_p_atm_pa=100_000.0,
         )
@@ -282,6 +300,12 @@ class TestACPFConfig:
         assert cfg.max_interp_gap == timedelta(minutes=15)
         assert cfg.interpolation_method is InterpolationMethod.PCHIP
         assert cfg.wind_mode is WindMode.PER_ASV
+        assert cfg.diamond_offset_ratio == 0.5
+        assert cfg.max_extrapolated_wind_angle_deg == 90.0
+
+        cfg_narrow_diamond = ACPFConfig(diamond_offset_ratio=0.1, max_extrapolated_wind_angle_deg=15.0)
+        assert cfg_narrow_diamond.diamond_offset_ratio == 0.1
+        assert cfg_narrow_diamond.max_extrapolated_wind_angle_deg == 15.0
 
         # Upper boundary for min_wind_constancy == 1.0
         cfg_strict_constancy = ACPFConfig(min_wind_constancy=1.0)
@@ -319,6 +343,16 @@ class TestACPFConfig:
             {"max_mblh_rel_change": 0.0},
             {"max_mblh_rel_change": -0.2},
             {"max_mblh_rel_change": float("nan")},
+            {"diamond_offset_ratio": 0.0},
+            {"diamond_offset_ratio": -0.1},
+            {"diamond_offset_ratio": 0.51},
+            {"diamond_offset_ratio": float("nan")},
+            {"diamond_offset_ratio": float("inf")},
+            {"max_extrapolated_wind_angle_deg": 0.0},
+            {"max_extrapolated_wind_angle_deg": -5.0},
+            {"max_extrapolated_wind_angle_deg": 90.1},
+            {"max_extrapolated_wind_angle_deg": float("nan")},
+            {"max_extrapolated_wind_angle_deg": float("inf")},
             {"default_t_air_k": 0.0},
             {"default_t_air_k": -273.15},
             {"default_t_air_k": float("nan")},

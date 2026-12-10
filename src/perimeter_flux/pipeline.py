@@ -8,8 +8,9 @@ Eulerian Column Storage & Storage-Adjusted CDRR (Section 6.1)
 - ``Phi_net,k  = Phi_lat,k + Phi_stor,k``
 - ``psi_net,k  = Phi_net,k / (A_hull,k * 1e-6)``
 - ``(d c_bar_box / dt)_k`` uses a 2nd-order centered difference inside contiguous
-  valid runs, one-sided forward/backward differences at run endpoints, and ``NaN``
-  for isolated valid periods.
+  valid runs (including wind-aligned ``TWO_ASV_EXTRAPOLATED`` diamond periods
+  whose ``Phi_lat,k`` is finite), one-sided forward/backward differences at run
+  endpoints, and ``NaN`` for isolated valid periods.
 
 Inter-Period Stability & Ordered ErrorBar Precedence (Section 6.3)
 ------------------------------------------------------------------
