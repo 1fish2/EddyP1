@@ -214,7 +214,7 @@ def _(ErrorBar, InterpolationMethod, SCENARIO_NAMES, WindMode, mo):
     )
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(
     ACAPULCO_EDDY_VERTICES,
     ACPFConfig,

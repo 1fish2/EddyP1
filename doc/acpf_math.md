@@ -526,7 +526,7 @@ $$
 \beta _ w = \mathrm{atan2}\negthinspace\left(\lvert w _ {\text{align},x}\hat{t} _ {12,y} - w _ {\text{align},y}\hat{t} _ {12,x} \rvert,\thinspace \lvert \mathbf{w} _ {\text{align}} \cdot \hat{\mathbf{t}} _ {12} \rvert\right) \in [0,\thinspace \pi / 2]
 $$
 
-  If $\beta _ w > \beta _ {w,\max}$, retain the diamond geometry diagnostics while returning `NaN` edge and lateral fluxes under `ErrorBar.TWO_ASV_EXTRAPOLATED`.
+  If $\beta _ w > \beta _ {w,\max}$ (default `max_extrapolated_wind_angle_deg = 45.0°`), retain the diamond geometry diagnostics (`edges`, `asv_details`, `hull_area_m2`) while QA filtering out edge and lateral fluxes to `NaN` under `ErrorBar.TWO_ASV_EXTRAPOLATED`. Physically, because cross-chord concentration gradients are unobservable with two vessels, a wind-aligned plume rotated by $\beta _ w$ attenuates diamond flux sensitivity as $\cos^2\beta _ w$ (falling below 50% beyond 45° and vanishing at 90°); QA filtering out misaligned hours as `NaN` prevents cross-wind periods from biasing multi-period `summarize_window` averages toward zero, whereas calm zero-wind periods (where $\lVert \mathbf{w} _ {\text{align}} \rVert _ 2 \le \epsilon _ w$) bypass the angle gate and return finite `0.0` flux.
 
 - **Exact closed-form diamond flux & invariants**: Feeding the 4 CCW diamond vertices through Sections 5.3–5.5 yields $c _ {\text{ref}} = c^\ast$ and exact lateral removal rate:
 
@@ -535,6 +535,12 @@ $$
 $$
 
   Dividing by $A _ {\text{diam}}$ makes areal flux density $\psi _ {\text{lat}}$ strictly independent of $\xi _ {\text{diam}}$. For `n_asvs_total = 2`, `PER_ASV` and `UNIFORM_MEAN` give identical $\Phi _ {\text{lat}}$ with raw 1D divergence $D _ w = \xi _ {\text{diam}} d _ {12} (\mathbf{w} _ {i _ 2} - \mathbf{w} _ {i _ 1}) \cdot \hat{\mathbf{t}} _ {12}$, while a wind-aligned plume rotated by $\beta _ w$ from the chord attenuates as $\cos^2\beta _ w$.
+
+- **Strategy rationale & discarded alternatives**:
+  - **Why symmetric diamond with $\xi _ {\text{diam}} = 0.5$**: Reuses the exact Stage 2 CCW edge loop and Stage 3 storage pipeline with only 2 pseudo-vertices, models a linear cross-wind chord taper (peak transit $d _ {12}$ at the center tapering to zero at the wingtips), maximizes Polsby-Popper compactness at $Q _ {\text{iso}} = \pi / 4$, and preserves `PER_ASV == UNIFORM_MEAN` for `n_asvs_total = 2`.
+  - **Discarded — Unconditional (no QA filter) diamond (no $\beta _ w$ gate)**: Outputs near-zero flux when wind blows nearly perpendicular to the 2-ASV chord, biasing multi-hour window averages toward zero.
+  - **Discarded — Inscribed hexagon/octagon (4–6 pseudo-ASVs)**: Because Section 1.1 midpoint-trapezoidal integration is exact for plane-linear fields on any convex polygon, extra linearly interpolated vertices yield identical $\psi _ {\text{lat}}$ and only rescale $\Phi _ {\text{lat}}$ by a constant area ratio while cluttering visualizations.
+  - **Discarded — 4-corner rectangular box**: Places real ASVs at edge midpoints rather than vertices and assumes full-diameter drawdown $\Delta c$ uniformly out to the lateral corners, overestimating flank uptake by $2\times$ relative to a tapering diamond of equal width.
 
 ---
 

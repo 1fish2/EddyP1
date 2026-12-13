@@ -34,7 +34,6 @@ The Atmospheric CO₂ Perimeter Flux (ACPF) method described in:
 * ACPF pipeline technical documentation:
   * **[ACPF Field Experiment Design & Signal-to-Noise Catalog](doc/measurement.md)**
   * **[Atmospheric CO₂ Perimeter Flux (ACPF) Mathematical Specification](doc/acpf_math.md)**
-  * **[ACPF implementation plan](doc/acpf_implementation_plan.md)**
 * Marimo notebooks to visualize wind flow and ACPF analysis.
 
 ![a wind flow direction visualization](doc/visualization.png "initial wind flow direction visualization")
