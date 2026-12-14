@@ -16,7 +16,7 @@ The Atmospheric CO₂ Perimeter Flux (ACPF) method described in:
 
 * [Localized ocean fertilization is not OIF....It’s vastly better](https://climaterestoration.substack.com/p/localized-ocean-fertilization-is) -- some of the evidence for the hypothesis that fertilizing downwelling eddies can remove Gt levels of CO₂
 * [How Safe is Ocean Fertilization?](https://climaterestoration.substack.com/p/how-safe-is-ocean-fertilization)
-* [OSHEN C-Star ASVs](https://www.oshendata.com/)  
+* [OSHEN](https://www.oshendata.com/): [C-Star ASV Specifications](doc/2026-11-06-C-Star-specifications.pdf)  
   ![C-Star on the ocean](doc/c-star%20on%20the%20ocean.jpg)
   ![C-Stars in a raft](doc/c-stars%20in%20a%20raft.jpg)
 
@@ -34,47 +34,35 @@ The Atmospheric CO₂ Perimeter Flux (ACPF) method described in:
 * ACPF pipeline technical documentation:
   * **[ACPF Field Experiment Design & Signal-to-Noise Catalog](doc/measurement.md)**
   * **[Atmospheric CO₂ Perimeter Flux (ACPF) Mathematical Specification](doc/acpf_math.md)**
-* Marimo notebooks to visualize wind flow and ACPF analysis.
+* Marimo notebook to visualize wind flow and ACPF analysis.
 
 ![a wind flow direction visualization](doc/visualization.png "initial wind flow direction visualization")
 
 ## Instructions
 
-* Run `uv sync` in the project directory to create or update a Python virtual environment in the `.venv` folder and
-  install/update all the library and tool dependencies listed in `pyproject.toml`.  
-  (`uv sync --no-dev` for a production-only environment without dev dependencies.)  
-  Launching PyCharm should notice the virtual environment and offer to use it. If PyCharm is already running, click the Python Interpreter selector in the bottom-right status bar. Built-in PyCharm terminal windows will automatically activate the virtual environment.
-* Run all the unit tests: `uv run pytest`, or `uv run pytest -v` with verbose output.
-* Run the `ty` type checker: `uv run ty check`, or `uv run ty check src` to check just the `src/` directory.
-* Run the `ruff` lint checker: `uv run ruff check .`, or `uv run ruff check --fix .` to auto-fix safe issues,
-  `uv run ruff format --check .` to check formatting without modifying files, or `uv run ruff format .` to
-  check and fix formatting.
-* Run `uv run marimo check notebooks` to check the notebooks.
-* Marimo notebooks can run in PyCharm, VS Code, and Antigravity IDE; best done with the Marimo plugin.
+* `uv sync` # Create or update a Python virtual environment in the `.venv` folder and
+  install/update all the library and tool dependencies listed in `pyproject.toml`.
+* `uv sync --no-dev` # Create a production-only environment without dev dependencies.
+* Launching PyCharm should notice the virtual environment and offer to use it. If PyCharm is already running, click the Python Interpreter selector in the bottom-right status bar. Built-in PyCharm terminal windows will automatically activate the virtual environment.
+* `uv run pytest` # Run all the unit tests; add `-v` for verbose output.
+* `uv run ty check` or `uv run ty check src` # Run the `ty` type checker.
+* `uv run ruff check .` # Run the `ruff` lint checker.
+* `uv run ruff check --fix .` # Run `ruff` and auto-fix safe issues.
+* `uv run ruff format --check .` # Check Python code formatting without modifying files.
+* `uv run ruff format .` # Check Python code and fix formatting.
+* `uv run marimo check notebooks` # Check the notebooks.
+* `uv run marimo run notebooks/acpf_exploration.py` # Run a Marimo notebook. Better yet, run in PyCharm, VS Code, or Antigravity IDE with the Marimo plugin.
+* `scripts/check_math.py` # Check the math expressions in Markdown files for portability to GitHub.
 
 ## Components TODO
 
 * More test cases.
-* Handle the case where there are only two ASVs (or effectively only two when the polygon degenerates to a sliver). Extrapolate a diamond with the ASVs on the diagonal? Extrapolate a wide chord with the ASVs on two sides? How wide? How much to multiply the Error bar in this case?
 * Compare interpolation methods.
-* Compare data from 2 sensors per buoy to look for sensor measurement problems. Experiment with how to handle discrepancies.
-* Design visualizations/animations to make it clear how this method measures CDR (CO₂ removal rate), how well the paired CO2 sensors track either other and nearby sensors, and more. Also how CDR responds to changing conditions like shifting winds, .
+* Compare data from 2 sensors per buoy to look for sensor measurement problems. Use the sensor temperature reading to detect out-of-spec conditions (such as soaked with water)? Experiment with how to handle discrepancies.
+* Design visualizations/animations to make it clear how this method measures CDR (CO₂ removal rate), how well the paired CO2 sensors track either other and nearby sensors, and more. Also how CDR responds to changing conditions like shifting winds, barometric pressure, and air temperature.
 * Discard or interpolate across problematic time intervals like a nearby passing diesel ship or rapid wind direction change.
 * Simulate sensor data for testing the visualization and the computation, including handling bad sensor values and temporary situations.
 * Data of various types from various satellites become available with different delay times. Some sources provide less accurate "near real time" data within days, then provide more accurate data after more days or weeks.
 * Filter measurement noise.
-* Combine multiple data sources for wind, barometric pressure, and air temperature data.
 * Estimate the error bars.
-* Test the case of a passing diesel-ship which spikes the CO₂ values.
-* Keep a list of small effects to consider later (also tracked in `doc/acpf_math.md` Section 7):
-  * **Local ENU tangent-plane vs. ellipsoidal geodesic geometry**: At ~200 km eddy scale, flat WGS 84 ENU horizontal chord-vs-arc distortion is < 0.02% (~8 m) and fractional area error scales as `(L / 2R)²`, negligible relative to wind and MBLH uncertainties. If deployments ever approach ~1000 km scale, consider switching to Karney ellipsoidal geodesic lengths/areas.
-  * **ASV drift velocity frame & moving-boundary Reynolds correction**: Computing hourly ASV drift in a shared midpoint ENU frame avoids origin-shift drift when the hull centroid moves and provides `(u, v)` components for future `(w - w_asv) · n` moving-boundary corrections; for scalar speed alone, the 3D ECEF chord norm `‖X_k - X_{k-1}‖ / Δt` agrees to `< 1e-6` over hourly ASV displacements.
-
-## Questions
-
-* Do more to interpolate between data samples over time, sensor positions, and satellite data locations (e.g. MBLH measurements)?
-* How to generate simulated data for testing the computation and visualizations?
-* Plan to test some ASVs near land for a while to find out how much their CO₂ sensors and wind sensors track each other; how stable the wind data is when the ASV is bobbing, tilting, and turning; and tune failure and discrepancy thresholds/metrics?
-* Test the sensor outputs when an ASV gets wet enough to soak the CO₂ sensors? What are the signatures of CO₂, wind, and GPS data anomalies in this situation? How long does it take all the sensors to recover?
-* Will ASVs aggregate data like wind readings over a sampling interval and send more details than the average, e.g. a noise metric like STD or range? Or send a sequence of wind readings over the interval?
-* Will an ASV send data successfully during a storm, while on its side, or while upside down? Will it buffer data until connectivity is restored?
+* Test the case of a passing diesel ship with a CO₂ plume.

@@ -73,7 +73,7 @@ A monohull sailboat moving through wind and ocean waves experiences continuous m
 To convert raw mast-frame apparent wind into true 3D Earth-frame wind, the ASV's onboard AHRS/GPS processor applies rigid-body 3D de-tilting and subtracts both translational hull velocity and rotational lever-arm velocity upstream of Stage 1:
 
 $$
-\mathbf{w} _ {\text{true,3D}} = \mathbf{R} _ {\text{body}\to\text{enu}}(\alpha _ {\text{roll}}, \alpha _ {\text{pitch}}, \alpha _ {\text{yaw}})\thinspace \left(\mathbf{w} _ {\text{app}} + \boldsymbol{\omega} _ {\text{hull}} \times \mathbf{r} _ {\text{mast}}\right) + \mathbf{v} _ {\text{hull}}
+\mathbf{w} _ {\text{true,3D}} = \mathbf{R} _ {\text{body}\to\text{enu}}(\alpha _ {\text{roll}}, \alpha _ {\text{pitch}}, \alpha _ {\text{yaw}})\thinspace \left(\mathbf{w} _ {\text{app}} + \omega _ {\text{hull}} \times \mathbf{r} _ {\text{mast}}\right) + \mathbf{v} _ {\text{hull}}
 $$
 
 Residual zero-mean wave and steering oscillations remaining in the transmitted horizontal components $\mathbf{w} _ i = (u _ i, v _ i)^\top$ cancel under Stage 1 vector interval integration, while their amplitude is monitored via intra-period wind constancy $r _ {\text{const},i,k}$.
@@ -232,7 +232,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | $\mathbf{v} _ {\text{hull}} = (v _ {\text{surge}}, v _ {\text{sway}}, v _ {\text{heave}})^\top$ | m s⁻¹ | Instantaneous 3D translational velocity of the ASV hull center of motion (surge, sway/leeway, heave). |
 | $\alpha _ {\text{roll}},\thinspace \alpha _ {\text{pitch}},\thinspace \alpha _ {\text{yaw}}$ | rad | Monohull sailboat 3D attitude Euler angles: roll/heel, pitch/trim, and yaw/heading. |
-| $\boldsymbol{\omega} _ {\text{hull}}$ | rad s⁻¹ | Body-frame 3D angular velocity vector of the ASV hull measured by onboard AHRS/IMU. |
+| $\omega _ {\text{hull}}$ | rad s⁻¹ | Body-frame 3D angular velocity vector of the ASV hull measured by onboard AHRS/IMU. |
 | $\mathbf{r} _ {\text{mast}}$ | m | Body-frame lever-arm vector from hull center of rotation to masthead anemometer. |
 | $\mathbf{R} _ {\text{body}\to\text{enu}}$ | 1 | 3×3 attitude rotation matrix mapping tilted ASV body vectors to local Earth horizontal/vertical ENU axes. |
 | $\mathbf{w} _ {\text{app}}$ | m s⁻¹ | Raw apparent wind velocity vector measured in the moving, tilted masthead sensor frame. |
