@@ -32,7 +32,7 @@ The Atmospheric CO₂ Perimeter Flux (ACPF) method described in:
 ## Initial Components
 
 * ACPF pipeline technical documentation:
-  * **[Scientific, Oceanographic, and Mathematical Background](science_background.md)**
+  * **[Scientific, Oceanographic, and Mathematical Background](doc/science_background.md)**
   * **[ACPF Unified Mathematical Symbol & Constant Glossary](doc/symbols.md)**
   * **[ACPF Field Experiment Design & Signal-to-Noise Catalog](doc/measurement.md)**
   * **[Atmospheric CO₂ Perimeter Flux (ACPF) Mathematical Specification](doc/acpf_math.md)**
