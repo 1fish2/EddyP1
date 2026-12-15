@@ -4,7 +4,7 @@
 This document specifies the **field measurement experiment design** for quantifying marine Carbon Dioxide Removal (mCDR) in fertilized downwelling ocean eddies via the Atmospheric $\text{CO} _ 2$ Perimeter Flux (ACPF) method.
 
 - **Scope distinction**: This file covers **pre-collection and field-operational factors** that govern the physical signal-to-noise ratio (SNR) and determine the quality of the raw dataset collected at sea (eddy selection, Autonomous Surface Vehicle [ASV] fleet sizing, perimeter positioning, gas drying, calibration protocols, onboard meteorology, and mission duration).
-- **Companion specification**: Post-collection mathematical transformations, resampling integrals, quality-assurance flags, and software analysis refinements are documented in [acpf_math.md](acpf_math.md). All mathematical symbols are coordinated across both files with zero symbol collisions.
+- **Companion specifications**: Post-collection mathematical transformations, resampling integrals, quality-assurance flags, and software analysis refinements are documented in [acpf_math.md](acpf_math.md). The unified, collision-free symbol and constant glossary is maintained in [symbols.md](symbols.md), and general scientific and oceanographic background is in [science_background.md](science_background.md).
 
 Reference methodology: Fiekowsky, P., Vijay, A., & Jami, A. (2026), *Measuring large-scale mCDR using a novel Atmospheric* $\text{CO} _ 2$ *Perimeter Flux (ACPF) method*, Frontiers in Climate, DOI `10.3389/fclim.2026.1941538`.
 
@@ -47,31 +47,7 @@ flowchart TB
 
 ## 2. Experiment & Air-Sea Symbol Glossary
 
-All symbols below extend Section 2 of [acpf_math.md](acpf_math.md) with zero symbol collisions:
-
-| Symbol | Units | Definition |
-| :--- | :--- | :--- |
-| $D _ {\text{eddy}},\thinspace R _ {\text{eddy}}$ | $\text{m}$ (or $\text{km}$) | Diameter and radius of the target downwelling ocean eddy $(D _ {\text{eddy}} = 2 R _ {\text{eddy}})$. |
-| $R _ {\text{patch}}$ | $\text{m}$ (or $\text{km}$) | Effective radius of the fertilized low $p\text{CO} _ 2$ surface ocean patch. |
-| $R _ {\text{ring}}$ | $\text{m}$ (or $\text{km}$) | Radial standoff distance of the ASV perimeter array from the eddy center. |
-| $W _ {\text{plume}}$ | $\text{m}$ (or $\text{km}$) | Cross-wind horizontal width of the downwind atmospheric $\text{CO} _ 2$ depletion plume at the perimeter. |
-| $L _ {\text{mix}}$ | $\text{m}$ (or $\text{km}$) | Downwind horizontal fetch required for convective turbulence to mix a surface flux anomaly across $H _ {\text{MBL}}$. |
-| $\Delta \vartheta _ {\max}$ | $\text{deg}$ (or $\text{rad}$) | Maximum azimuthal angular gap between adjacent hull ASVs as viewed from the eddy centroid. |
-| $\tau _ {\text{adv}}$ | $\text{s}$ (or $\text{hr}$) | Air-mass advective transit time across the eddy $(D _ {\text{eddy}} / s _ {\text{poly}})$. |
-| $\tau _ {\text{eq}}$ | $\text{d}$ | Carbonate-buffered ocean mixed-layer air-sea $\text{CO} _ 2$ equilibration e-folding timescale. |
-| $\tau _ {\text{camp}}$ | $\text{d}$ | Total field measurement campaign duration on the eddy. |
-| $\Delta c _ {\text{sig}}$ | $\text{ppm}$ | True bulk-MBL cross-eddy dry-air $\text{CO} _ 2$ drawdown signal $(c _ {\text{upwind}} - c _ {\text{downwind}} > 0\text{ for ocean uptake})$. |
-| $b _ i(t)$ | $\text{ppm}$ | Time-varying systematic calibration bias of reconciled $\text{CO} _ 2$ on ASV $i$ relative to the fleet reference. |
-| $S _ {\text{lat}}$ | $\text{tCO} _ 2\thinspace \text{hr}^{-1}\thinspace \text{ppm}^{-1}$ | Lateral perimeter flux sensitivity per $1\text{ ppm}$ cross-eddy drawdown $(\gamma _ {\text{unit}} \kappa _ {\text{CO} _ 2} H _ {\text{eff}} s _ {\text{poly}} D _ {\text{eddy}})$. |
-| $M _ {\text{box,1ppm}}$ | $\text{tCO} _ 2\thinspace \text{ppm}^{-1}$ | Total $\text{CO} _ 2$ mass corresponding to a $1\text{ ppm}$ shift inside the enclosed MBL box $(10^{-3} \kappa _ {\text{CO} _ 2} A _ {\text{hull}} H _ {\text{eff}})$. |
-| $p\text{CO} _ {2,\text{sea}},\thinspace p\text{CO} _ {2,\text{air}}$ | $\mu\text{atm}$ | Partial pressure of $\text{CO} _ 2$ in surface seawater and near-surface air; $\Delta p\text{CO} _ 2 = p\text{CO} _ {2,\text{sea}} - p\text{CO} _ {2,\text{air}}$. |
-| $k _ {\text{gas}}$ | $\text{m}\thinspace \text{s}^{-1}$ (or $\text{cm}\thinspace \text{hr}^{-1}$) | Air-sea $\text{CO} _ 2$ gas transfer (piston) velocity, scaling approximately quadratically with $10\text{ m}$ wind speed $U _ {10}$. |
-| $K _ {0,\text{sol}}$ | $\text{mol}\thinspace \text{m}^{-3}\thinspace \mu\text{atm}^{-1}$ | Solubility of $\text{CO} _ 2$ in seawater (function of sea-surface temperature and salinity). |
-| $h _ {\text{OML}}$ | $\text{m}$ | Ocean surface mixed-layer depth. |
-| $\mathrm{RF}$ | $1$ | Ocean carbonate Revelle buffer factor $(\partial \ln p\text{CO} _ 2 / \partial \ln \text{DIC} \approx 8\text{–}14)$. |
-| $\Phi _ {\text{mCDR}},\thinspace \Phi _ {\text{nat}}$ | $\text{tCO} _ 2\thinspace \text{hr}^{-1}$ | Anthropogenic mCDR additionality removal rate and natural baseline eddy air-sea removal rate $(\Phi _ {\text{net}} = \Phi _ {\text{mCDR}} + \Phi _ {\text{nat}})$. |
-| $x _ {\text{H} _ 2\text{O}}$ | $\text{mol}\thinspace \text{mol}^{-1}$ | Atmospheric water-vapor mole fraction $(\approx e _ v / P _ {\text{atm}})$. |
-| $P _ {\text{cell}},\thinspace T _ {\text{cell}}$ | $\text{Pa}$, $\text{K}$ | Internal optical-bench gas pressure and temperature inside an NDIR $\text{CO} _ 2$ analyzer. |
+All symbols, units, code identifiers, and constants for this document and [acpf_math.md](acpf_math.md) have been unified into the collision-free glossary at [symbols.md](symbols.md).
 
 ---
 
@@ -221,7 +197,7 @@ $$
 #### 11. 6-DOF Monohull Sailboat Motion, Sail Wake & Wave-Trough Sheltering
 
 - **Effect size**: **10–30% wind bias and intermittent $\text{CO} _ 2$ intake fouling** in moderate-to-heavy swell if uncorrected.
-- **Mechanism**: Unlike fixed towers, a $1\text{ m}$ monohull sailboat continuously pitches, rolls, heels, yaws, heaves, surges, and sways on surface waves (see [acpf_math.md](acpf_math.md) Section 1.2). Angular rolling and pitching swing the masthead at $0.5\text{–}2\text{ m}\thinspace \text{s}^{-1}$, static heel tilts the ultrasonic transducer plane by $\alpha _ {\text{roll}}$ (biasing horizontal wind by $\cos\alpha _ {\text{roll}}$), rigid wing-sails deflect local streamlines if the anemometer sits too close to the sail tip, and $2\text{–}4\text{ m}$ ocean swells intermittently shelter a $1\text{ m}$ mast inside wave troughs where airflow separates.
+- **Mechanism**: Unlike fixed towers, a $1\text{ m}$ monohull sailboat continuously pitches, rolls, heels, yaws, heaves, surges, and sways on surface waves (see [science_background.md](science_background.md) Section 4). Angular rolling and pitching swing the masthead at $0.5\text{–}2\text{ m}\thinspace \text{s}^{-1}$, static heel tilts the ultrasonic transducer plane by $\alpha _ {\text{roll}}$ (biasing horizontal wind by $\cos\alpha _ {\text{roll}}$), rigid wing-sails deflect local streamlines if the anemometer sits too close to the sail tip, and $2\text{–}4\text{ m}$ ocean swells intermittently shelter a $1\text{ m}$ mast inside wave troughs where airflow separates.
 - **Minimalist mitigation**:
   - Perform high-rate $(\ge 10\text{ Hz})$ onboard AHRS/IMU + GPS rigid-body 6-DOF velocity subtraction and 3D Euler de-tilting *before* temporal averaging, mount the ultrasonic sensor above the masthead clear of sail wake, and output `NaN` / flag periods where intra-hour wind constancy $r _ {\text{const},i} < r _ {\text{const,min}}$ or mean heel/sea-state exceeds calibrated limits.
 

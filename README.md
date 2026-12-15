@@ -32,6 +32,8 @@ The Atmospheric CO₂ Perimeter Flux (ACPF) method described in:
 ## Initial Components
 
 * ACPF pipeline technical documentation:
+  * **[Scientific, Oceanographic, and Mathematical Background](science_background.md)**
+  * **[ACPF Unified Mathematical Symbol & Constant Glossary](doc/symbols.md)**
   * **[ACPF Field Experiment Design & Signal-to-Noise Catalog](doc/measurement.md)**
   * **[Atmospheric CO₂ Perimeter Flux (ACPF) Mathematical Specification](doc/acpf_math.md)**
 * Marimo notebook to visualize wind flow and ACPF analysis.
@@ -52,7 +54,8 @@ The Atmospheric CO₂ Perimeter Flux (ACPF) method described in:
 * `uv run ruff format .` # Check Python code and fix formatting.
 * `uv run marimo check notebooks` # Check the notebooks.
 * `uv run marimo run notebooks/acpf_exploration.py` # Run a Marimo notebook. Better yet, run in PyCharm, VS Code, or Antigravity IDE with the Marimo plugin.
-* `scripts/check_math.py` # Check the math expressions in Markdown files for portability to GitHub.
+* `uv run rumdl check` # Lint-check markdown files.
+* `./scripts/check_math.py` # Check the math expressions in Markdown files for portability.
 
 ## Components TODO
 

@@ -5,9 +5,9 @@
 Implement the previously deferred `ErrorBar.TWO_ASV_EXTRAPOLATED` perimeter-flux estimator so the ACPF pipeline produces physically grounded Carbon Dioxide Removal Rate (CDRR) estimates during:
 
 1. **Two-ASV deployments (`N_tot = 2`)** — such as an initial 2-vessel Oshen C-Star field experiment.
-2. **Degenerate multi-ASV geometries (`N_tot >= 3`)** — where active vessels align onto a 1D line or narrow sliver ($Q _ {\text{iso}} < Q _ {\text{iso,min}}$, $\mathrm{rank}(\tilde{\mathbf{P}}) < 2$, `QhullError`, or $A _ {\text{hull}} < A _ {\min}$) while spanning an eddy-scale chord.
+2. **Degenerate multi-ASV geometries (`N_tot >= 3`)** — where active vessels align onto a 1D line or narrow sliver (where $Q _ {\text{iso}} < Q _ {\text{iso,min}}$, $\mathrm{rank}(\tilde{\mathbf{P}}) < 2$, `QhullError`, or $A _ {\text{hull}} < A _ {\min}$) while spanning an eddy-scale chord.
 
-The estimator constructs a counterclockwise (CCW) 4-vertex **diamond polygon** with the two most distant real ASVs ($\mathbf{p} _ 1, \mathbf{p} _ 2$, ordered alphabetically as `id_1 < id_2`) at opposite vertices and two synthetic **pseudo-ASVs** (`"*{id_1}-{id_2}"` and `"*{id_2}-{id_1}"`) offset perpendicularly from the chord midpoint $\mathbf{p} _ {\text{mid}}$ by $\xi _ {\text{diam}} \lVert \mathbf{p} _ 2 - \mathbf{p} _ 1 \rVert _ 2$, interpolated to the midpoint $\text{CO} _ 2$ concentration and wind vector, and guarded by minimum diamond area ($A _ {\text{diam}} \ge A _ {\min}$) and wind-to-chord alignment ($\beta _ w \le \beta _ {w,\max}$).
+The estimator constructs a counterclockwise (CCW) 4-vertex **diamond polygon** with the two most distant real ASVs (at $\mathbf{p} _ 1, \mathbf{p} _ 2$, ordered alphabetically as `id_1 < id_2`) at opposite vertices and two synthetic **pseudo-ASVs** (`"*{id_1}-{id_2}"` and `"*{id_2}-{id_1}"`) offset perpendicularly from the chord midpoint $\mathbf{p} _ {\text{mid}}$ by $\xi _ {\text{diam}} \lVert \mathbf{p} _ 2 - \mathbf{p} _ 1 \rVert _ 2$, interpolated to the midpoint CO₂ concentration and wind vector, and guarded by minimum diamond area $(A _ {\text{diam}} \ge A _ {\min})$ and wind-to-chord alignment $(\beta _ w \le \beta _ {w,\max})$.
 
 ---
 
@@ -17,9 +17,9 @@ The estimator constructs a counterclockwise (CCW) 4-vertex **diamond polygon** w
 > **Aligned Design Decisions (from Design Interview)**
 >
 > - **Offset constant & validation**: Named constant `DEFAULT_DIAMOND_OFFSET_RATIO: float = 0.5` (`ACPFConfig.diamond_offset_ratio`, math symbol $\xi _ {\text{diam}}$), validated in `(0.0, 0.5]`, plus `PSEUDO_ASV_PREFIX: str = "*"` and helper `is_pseudo_asv_id(asv_id: str) -> bool`.
-> - **Co-located / calibration-raft fallback**: Whenever $A _ {\text{diam}} = \xi _ {\text{diam}} d _ {12}^2 < A _ {\min}$ (`min_hull_area_m2`, including `d12 = 0`), classify the period as `ErrorBar.INSUFFICIENT_ASVS` with `NaN` flux (effectively $< 2$ distinct perimeter stations; note this intentionally updates the existing tiny-cluster assertion in [test_flux.py](../tests/perimeter_flux/test_flux.py#L424-L434)).
+> - **Co-located / calibration-raft fallback**: Whenever $A _ {\text{diam}} = \xi _ {\text{diam}} d _ {12}^2 < A _ {\min}$ (`min_hull_area_m2`, including `d12 = 0`), classify the period as `ErrorBar.INSUFFICIENT_ASVS` with `NaN` flux (effectively < 2 distinct perimeter stations; note this intentionally updates the existing tiny-cluster assertion in [test_flux.py](../tests/perimeter_flux/test_flux.py#L424-L434)).
 > - **Wind-to-chord alignment cutoff**: Named constant `DEFAULT_MAX_EXTRAPOLATED_WIND_ANGLE_DEG: float = 45.0` (`ACPFConfig.max_extrapolated_wind_angle_deg`, math symbol $\beta _ {w,\max}$, validated in `(0.0, 90.0]`). When active transport wind speed exceeds `MIN_WIND_SPEED_EPS` and acute chord misalignment $\beta _ w > \beta _ {w,\max}$, retain diamond geometry diagnostics (`edges` with `NaN` flux, `asv_details`, `hull_area_m2`) while returning `NaN` for `lateral_cdrr_tco2_hr` and `lateral_cdrr_tco2_km2_hr` with `ErrorBar.TWO_ASV_EXTRAPOLATED`.
-> - **Real-only diagnostics & downstream table contract**: Compute `n_asvs_total`, `mean_wind_u/v`, `box_mean_co2_ppm`, `wind_constancy_min`, `max_co2_sensor_diff_ppm`, `flagged_co2_asv_ids`, and `max_asv_drift_speed_m_s` strictly over **real** ASVs. Set `n_asvs_hull = 4` anchored at `id_1` (alphabetically smallest real endpoint). Include `*` pseudo-ASVs in `asv_details` / `aligned_asvs` for polygon maps while filtering `*` rows out of $\text{CO} _ 2$ sensor QA charts and reliability tables.
+> - **Real-only diagnostics & downstream table contract**: Compute `n_asvs_total`, `mean_wind_u/v`, `box_mean_co2_ppm`, `wind_constancy_min`, `max_co2_sensor_diff_ppm`, `flagged_co2_asv_ids`, and `max_asv_drift_speed_m_s` strictly over **real** ASVs. Set `n_asvs_hull = 4` anchored at `id_1` (alphabetically smallest real endpoint). Include `*` pseudo-ASVs in `asv_details` / `aligned_asvs` for polygon maps while filtering `*` rows out of CO₂ sensor QA charts and reliability tables.
 > - **Scenarios, notebook & duplicate file cleanup**: Add `"two_asv_diamond"` to [synthetic.py](../src/perimeter_flux/synthetic.py), render `*` pseudo-ASVs with distinct styling in [charts.py](../src/perimeter_flux/charts.py), add interactive extrapolation and `max_error_bar` controls to [acpf_exploration.py](../notebooks/acpf_exploration.py), and delete the duplicate root `acpf_exploration.py`.
 
 ---
@@ -28,9 +28,9 @@ The estimator constructs a counterclockwise (CCW) 4-vertex **diamond polygon** w
 
 Let $d _ {12} = \lVert \mathbf{p} _ 2 - \mathbf{p} _ 1 \rVert _ 2$ and $\hat{\mathbf{t}} _ {12} = (\mathbf{p} _ 2 - \mathbf{p} _ 1) / d _ {12}$:
 
-- **Hypothesis 1 (Suitability Score: `0.52` — Selected): Symmetric Diamond + Wind-to-Chord Alignment Cutoff ($\beta _ w \le 45^\circ$)**
+- **Hypothesis 1 (Suitability Score: `0.52` — Selected): Symmetric Diamond + Wind-to-Chord Alignment Cutoff** $(\beta _ w \le 45^\circ)$
   - Reuses the exact Stage 2 CCW edge loop, Stage 3 Eulerian storage pipeline, and polygon map in [charts.py](../src/perimeter_flux/charts.py) with only 2 pseudo-ASVs (`*Oshen1-Oshen2` on the CCW walk from `Oshen1` to `Oshen2`, `*Oshen2-Oshen1` on the return walk).
-  - Physically models a linear cross-wind chord taper (peak transit $d _ {12}$ along the central axis tapering to zero residence time at the pseudo-ASV wingtips), yielding exact closed-form flux $\Phi _ {\text{lat}} = \gamma _ {\text{unit}} \kappa _ {\text{CO} _ 2} H _ {\text{eff}} (c _ 1 - c _ 2)(\mathbf{w} _ {\text{align}} \cdot \hat{\mathbf{t}} _ {12})(\xi _ {\text{diam}} d _ {12})$, $\xi _ {\text{diam}}$-invariant areal density $\psi _ {\text{lat}}$, maximum Polsby-Popper compactness $Q _ {\text{iso}} = \pi / 4$ at $\xi _ {\text{diam}} = 0.5$, and identical `PER_ASV` and `UNIFORM_MEAN` results for $N _ {\text{tot}} = 2$.
+  - Physically models a linear cross-wind chord taper (peak transit $d _ {12}$ along the central axis tapering to zero residence time at the pseudo-ASV wingtips), yielding exact closed-form flux $\Phi _ {\text{lat}} = \gamma _ {\text{unit}} \kappa _ {\text{CO} _ 2} H _ {\text{eff}} (c _ 1 - c _ 2)(\mathbf{w} _ {\text{align}} \cdot \hat{\mathbf{t}} _ {12})(\xi _ {\text{diam}} d _ {12})$, areal density $\psi _ {\text{lat}}$ invariant to $\xi _ {\text{diam}}$, maximum Polsby-Popper compactness $Q _ {\text{iso}} = \pi / 4$ at $\xi _ {\text{diam}} = 0.5$, and identical `PER_ASV` and `UNIFORM_MEAN` results for $N _ {\text{tot}} = 2$.
   - Because unobservable cross-chord $\nabla c \cdot \hat{\mathbf{u}} _ \perp$ causes diamond flux under a wind-aligned plume to attenuate as $\cos^2\beta _ w$ (vanishing at $\beta _ w = 90^\circ$), gating on $\beta _ w \le \beta _ {w,\max}$ prevents cross-wind periods from biasing multi-hour window averages toward zero.
 
 - **Hypothesis 2 (Suitability Score: `0.28`): Unconditional Symmetric Diamond (No Wind-Angle Gate)**
@@ -40,20 +40,20 @@ Let $d _ {12} = \lVert \mathbf{p} _ 2 - \mathbf{p} _ 1 \rVert _ 2$ and $\hat{\ma
   - Because Stage 2 midpoint-trapezoidal integration is exact for any plane-linear field on any convex polygon ([acpf_math.md](acpf_math.md) Section 1.1), adding 4+ pseudo-ASVs with linearly projected concentrations produces the *exact same* $\psi _ {\text{lat}}$ and scales $\Phi _ {\text{lat}}$ purely by a constant area ratio while adding extra synthetic vertices to plots.
 
 - **Hypothesis 4 (Suitability Score: `0.08`): 4-Corner Rectangular Flux-Plane Box**
-  - Drops the real ASVs as polygon vertices (placing them at edge midpoints instead) and assumes full-diameter drawdown $\Delta c$ uniformly out to the lateral corners, overestimating flank uptake by $2\times$ relative to a tapering diamond of equal width.
+  - Drops the real ASVs as polygon vertices (placing them at edge midpoints instead) and assumes full-diameter drawdown $\Delta c$ uniformly out to the lateral corners, overestimating flank uptake by 2× relative to a tapering diamond of equal width.
 
 ### Supporting Web Search Context
 
-* **Sparse 2-buoy mCDR MRV uncertainty:** Sparse arrays face high sensitivity to plume bypass under shifting winds and inter-sensor baseline drift, requiring alignment filtering and explicit uncertainty propagation.
-* **Two-station mass-balance box geometry:** Upwind-downwind box models require explicit cross-wind width assumptions (constant, Gaussian $4𝜎 _ 𝑦$, or transect-integrated) and straight-line wind alignment to avoid flux bias.
-* **Polsby-Popper compactness:** A square and a 45∘-rotated diamond share the exact maximum 4-vertex Polsby-Popper score 𝜋/4 ≈ 0.7854 due to rotational invariance of area and perimeter.
+- **Sparse 2-buoy mCDR MRV uncertainty:** Sparse arrays face high sensitivity to plume bypass under shifting winds and inter-sensor baseline drift, requiring alignment filtering and explicit uncertainty propagation.
+- **Two-station mass-balance box geometry:** Upwind-downwind box models require explicit cross-wind width assumptions (constant, Gaussian $4\sigma _ y$, or transect-integrated) and straight-line wind alignment to avoid flux bias.
+- **Polsby-Popper compactness:** A square and a 45°-rotated diamond share the exact maximum 4-vertex Polsby-Popper score $\pi / 4 \approx 0.7854$ due to rotational invariance of area and perimeter.
 
 ---
 
 ## Ranked Hypotheses for Dominant Residual Uncertainty in a 2-ASV Pilot Experiment
 
-- **H1 (Weight: `0.50`) — Inter-platform $\text{CO} _ 2$ baseline offset $b _ 1(t) - b _ 2(t)$**: Because a 2-ASV diamond depends entirely on a single upwind-downwind pair difference $c _ 1 - c _ 2$ without redundant upwind-arc cross-checks ([measurement.md](measurement.md) Section 3.3), a `0.10 ppm` inter-vessel drift equals ~100% of a vigorous bloom signal; pre/post raft co-location and scrubbed-zero cycles remain highest priority.
-- **H2 (Weight: `0.30`) — Cross-wind plume width vs. fixed $\xi _ {\text{diam}} d _ {12}$ width**: A fertilizing patch smaller or wider than the inscribed square ($A _ {\text{diam}} = 0.5 d _ {12}^2$) scales total $\Phi _ {\text{lat}}$ linearly with $\xi _ {\text{diam}}$ while leaving areal density $\psi _ {\text{lat}}$ invariant ([acpf_math.md](acpf_math.md) Section 5.6); pairing satellite chlorophyll-a patch width with $\xi _ {\text{diam}}$ can tighten total-tonnage scaling.
+- **H1 (Weight: `0.50`) — Inter-platform CO₂ baseline offset** $b _ 1(t) - b _ 2(t)$: Because a 2-ASV diamond depends entirely on a single upwind-downwind pair difference $c _ 1 - c _ 2$ without redundant upwind-arc cross-checks ([measurement.md](measurement.md) Section 3.3), a `0.10 ppm` inter-vessel drift equals ~100% of a vigorous bloom signal; pre/post raft co-location and scrubbed-zero cycles remain highest priority.
+- **H2 (Weight: `0.30`) — Cross-wind plume width vs. fixed width** $\xi _ {\text{diam}} d _ {12}$: A fertilizing patch smaller or wider than the inscribed square $(A _ {\text{diam}} = 0.5 d _ {12}^2)$ scales total $\Phi _ {\text{lat}}$ linearly with $\xi _ {\text{diam}}$ while leaving areal density $\psi _ {\text{lat}}$ invariant ([acpf_math.md](acpf_math.md) Section 5.6); pairing satellite chlorophyll-a patch width with $\xi _ {\text{diam}}$ can tighten total-tonnage scaling.
 - **H3 (Weight: `0.20`) — Active-subset transitions in Stage 3 column storage**: When a 6-ASV fleet drops to 2 ASVs mid-front (`degraded_geometry_and_outages`), $\bar{c} _ {\text{box},k}$ shifts from a 6-ASV mean to a 2-ASV mean ([pipeline.py](../src/perimeter_flux/pipeline.py#L356-L392)); subset-consistent storage differencing ([acpf_math.md](acpf_math.md) Section 7.1) is the natural next pipeline refinement.
 
 ---
@@ -77,26 +77,26 @@ flowchart TD
 
 Key analytical identities governing the diamond (with $\Delta \mathbf{p} = \mathbf{p} _ 2 - \mathbf{p} _ 1 = (\Delta x, \Delta y)^\top$, $d _ {12} = \lVert \Delta \mathbf{p} \rVert _ 2$, $\hat{\mathbf{t}} _ {12} = \Delta \mathbf{p} / d _ {12}$):
 
-- **Area, perimeter, and compactness**:
+### Area, perimeter, and compactness
 
 $$
-A _ {\text{diam}} = \xi _ {\text{diam}} d _ {12}^2, \qquad L _ {\text{perim}} = 4 d _ {12}\sqrt{\tfrac{1}{4} + \xi _ {\text{diam}}^2}, \qquad Q _ {\text{iso}} = \frac{\pi \xi _ {\text{diam}}}{1 + 4\xi _ {\text{diam}}^2}
+A _ {\text{diam}} = \xi _ {\text{diam}} d _ {12}^2, \qquad L _ {\text{perim}} = 4 d _ {12}\sqrt{\frac{1}{4} + \xi _ {\text{diam}}^2}, \qquad Q _ {\text{iso}} = \frac{\pi \xi _ {\text{diam}}}{1 + 4\xi _ {\text{diam}}^2}
 $$
 
-  At $\xi _ {\text{diam}} = 0.5$, the diamond is an inscribed square of side $d _ {12}/\sqrt{2}$ achieving the unique maximum compactness $Q _ {\text{iso}} = \pi / 4 \approx 0.7854$.
+At $\xi _ {\text{diam}} = 0.5$, the diamond is an inscribed square of side $d _ {12}/\sqrt{2}$ achieving the unique maximum compactness $Q _ {\text{iso}} = \pi / 4 \approx 0.7854$.
 
-- **Closed-form lateral CDRR & $\xi _ {\text{diam}}$-invariance of areal flux density**:
+### Closed-form lateral CDRR & invariance of areal flux density to $\xi _ {\text{diam}}$
 
 $$
 \Phi _ {\text{lat}} = \gamma _ {\text{unit}}\thinspace \kappa _ {\text{CO} _ 2}\thinspace H _ {\text{eff}}\thinspace (c _ 1 - c _ 2)(\mathbf{w} _ {\text{align}} \cdot \hat{\mathbf{t}} _ {12})(\xi _ {\text{diam}} d _ {12}), \qquad \psi _ {\text{lat}} = 10^6\thinspace \gamma _ {\text{unit}}\thinspace \kappa _ {\text{CO} _ 2}\thinspace H _ {\text{eff}}\thinspace \left(\frac{c _ 1 - c _ 2}{d _ {12}}\right)(\mathbf{w} _ {\text{align}} \cdot \hat{\mathbf{t}} _ {12})
 $$
 
-  For $N _ {\text{tot}} = 2$, `WindMode.PER_ASV` and `WindMode.UNIFORM_MEAN` produce identical $\Phi _ {\text{lat}}$ while recording raw 1D divergence $D _ w = \xi _ {\text{diam}} d _ {12} (\mathbf{w} _ 2 - \mathbf{w} _ 1) \cdot \hat{\mathbf{t}} _ {12}$.
+For $N _ {\text{tot}} = 2$, `WindMode.PER_ASV` and `WindMode.UNIFORM_MEAN` produce identical $\Phi _ {\text{lat}}$ while recording raw 1D divergence $D _ w = \xi _ {\text{diam}} d _ {12} (\mathbf{w} _ 2 - \mathbf{w} _ 1) \cdot \hat{\mathbf{t}} _ {12}$.
 
-- **Acute wind-to-chord misalignment angle** (singularity-free `atan2` formulation):
+### Acute wind-to-chord misalignment angle (singularity-free `atan2` formulation)
 
 $$
-\beta _ w = \mathrm{degrees}\!\left(\mathrm{atan2}\!\left(\lvert w _ {\text{align},x}\hat{t} _ {12,y} - w _ {\text{align},y}\hat{t} _ {12,x} \rvert,\thinspace \lvert \mathbf{w} _ {\text{align}} \cdot \hat{\mathbf{t}} _ {12} \rvert\right)\right) \in [0^\circ,\thinspace 90^\circ]
+\beta _ w = \mathrm{degrees}\negthinspace\left(\mathrm{atan2}\negthinspace\left(\lvert w _ {\text{align},x}\hat{t} _ {12,y} - w _ {\text{align},y}\hat{t} _ {12,x} \rvert,\thinspace \lvert \mathbf{w} _ {\text{align}} \cdot \hat{\mathbf{t}} _ {12} \rvert\right)\right) \in [0^\circ,\thinspace 90^\circ]
 $$
 
 ---
@@ -164,14 +164,14 @@ Per [GEMINI.md](../GEMINI.md), every phase writes failing `pytest` tests **first
 
 - Replace `test_two_asvs_returns_nan_and_two_asv_extrapolated` and update `test_collinear_sliver_and_tiny_area_hulls_return_two_asv_extrapolated` with comprehensive TDD tests covering:
   1. **2-ASV analytical diamond flux & geometry**:
-     - Two ASVs (`"Oshen2"`, `"Oshen1"` passed in shuffled order) aligned with wind (`beta_w = 0°` and `180°`): verifies `error_bar is ErrorBar.TWO_ASV_EXTRAPOLATED`, `n_asvs_total == 2`, `n_asvs_hull == 4`, `hull_start_asv_id == "Oshen1"`, CCW edge chain `Oshen1 -> *Oshen1-Oshen2 -> Oshen2 -> *Oshen2-Oshen1 -> Oshen1`, outward unit normals & closure $\sum L _ e \hat{\mathbf{n}} _ e = \mathbf{0}$, `hull_area_m2 == xi * d_12^2`, `hull_compactness == pi / 4` at `xi = 0.5`, exact match to closed-form $\Phi _ {\text{lat}}$ (`rel_tol=1e-10`), and exact $\xi _ {\text{diam}}$-invariance of areal density `lateral_cdrr_tco2_km2_hr` across `diamond_offset_ratio` in `{0.2, 0.35, 0.5}`.
+     - Two ASVs (`"Oshen2"`, `"Oshen1"` passed in shuffled order) aligned with wind (`beta_w = 0°` and `180°`): verifies `error_bar is ErrorBar.TWO_ASV_EXTRAPOLATED`, `n_asvs_total == 2`, `n_asvs_hull == 4`, `hull_start_asv_id == "Oshen1"`, CCW edge chain `Oshen1 -> *Oshen1-Oshen2 -> Oshen2 -> *Oshen2-Oshen1 -> Oshen1`, outward unit normals & closure $\sum L _ e \hat{\mathbf{n}} _ e = \mathbf{0}$, `hull_area_m2 == xi * d_12^2`, `hull_compactness == pi / 4` at `xi = 0.5`, exact match to closed-form $\Phi _ {\text{lat}}$ (`rel_tol=1e-10`), and exact invariance of areal density `lateral_cdrr_tco2_km2_hr` across `diamond_offset_ratio` in `{0.2, 0.35, 0.5}`.
   2. **`PER_ASV == UNIFORM_MEAN` identity & `EXTERNAL` mode on 2-ASV diamond**:
      - Confirms `PER_ASV` and `UNIFORM_MEAN` produce identical `lateral_cdrr_tco2_hr` on $N _ {\text{tot}} = 2$ even when $\mathbf{w} _ 1 \ne \mathbf{w} _ 2$, while recording exact 1D wind divergence $D _ w = \xi _ {\text{diam}} d _ {12} (\mathbf{w} _ 2 - \mathbf{w} _ 1) \cdot \hat{\mathbf{t}} _ {12}$.
   3. **Wind-to-chord misalignment attenuation & cutoff**:
      - At $\beta _ w = 30^\circ \le 45^\circ$ under a wind-aligned gradient, verifies $\cos^2(30^\circ) = 0.75$ scaling and finite flux.
      - At $\beta _ w = 46^\circ > 45^\circ$ (and $\beta _ w = 90^\circ$ cross-wind), verifies `error_bar is ErrorBar.TWO_ASV_EXTRAPOLATED`, `math.isnan(res.lateral_cdrr_tco2_hr)`, while retaining the 4 diamond `edges` (with `NaN` edge flux) and 4 `asv_details` (`2 real + 2 * pseudo`).
      - At calm zero wind (`u = v = 0.0`), verifies finite `lateral_cdrr_tco2_hr == 0.0` (not rejected as misaligned).
-  4. **All Case 2 degenerate $N _ {\text{tot}} \ge 3$ paths**:
+  4. **All Case 2 degenerate multi-ASV paths** $(N _ {\text{tot}} \ge 3)$:
      - Strictly collinear 3 ASVs (`matrix_rank < 2`, `"Oshen1"`, `"Oshen2"`, `"Oshen3"` spanning ~111 km along North-South with Northward wind): selects endpoints `"Oshen1"` and `"Oshen3"`, constructs `"*Oshen1-Oshen3"` and `"*Oshen3-Oshen1"`, marks intermediate `"Oshen2"` as `on_hull=False`, keeps `n_asvs_total == 3`, `n_asvs_hull == 4`, and averages `mean_wind` and `box_mean_co2_ppm` strictly across the 3 real ASVs.
      - Razor-thin sliver (`Q_iso < 0.05`, spanning ~111 km) and ultra-thin area-failing 100 km sliver (`A_hull < 1 km^2` while `A_diam >> 1 km^2`): both extrapolate a valid diamond and compute finite flux when wind is aligned.
   5. **Co-located & tiny-cluster fallback (`A_diam < min_hull_area_m2`)**:
@@ -187,9 +187,9 @@ Per [GEMINI.md](../GEMINI.md), every phase writes failing `pytest` tests **first
   - **Regular branch** (`n_total >= 3`, `rank == 2`, `ConvexHull` succeeds, `hull_area_m2 >= config.min_hull_area_m2`, `hull_compactness >= config.min_hull_compactness`): builds hull vertex list from rotated `hull.vertices` (`is_extrapolated = False`).
   - **Diamond extrapolation branch** (`n_total == 2` or any of the 4 `n_total >= 3` degeneracy triggers):
     1. Find `(i1, i2)` with `0 <= i1 < i2 < n_total` maximizing squared distance in `xy_m`; compute $d _ {12}$ and $A _ {\text{diam}} = \xi _ {\text{diam}} d _ {12}^2$.
-    2. If $A _ {\text{diam}} < \text{config.min\_hull\_area\_m2}$, return `_degraded_result(ErrorBar.INSUFFICIENT_ASVS, h_eff=h_eff)`.
+    2. If $A _ {\text{diam}} < A _ {\min}$ (`config.min_hull_area_m2`), return `_degraded_result(ErrorBar.INSUFFICIENT_ASVS, h_eff=h_eff)`.
     3. Compute midpoint $\mathbf{p} _ {\text{mid}}$, pseudo-ASV EN coordinates $\mathbf{p} _ {1\to 2}^\ast$ (`"*{id_1}-{id_2}"`) and $\mathbf{p} _ {2\to 1}^\ast$ (`"*{id_2}-{id_1}"`), inverse geodetic coordinates via `local_en_to_latlon`, and midpoint $c^\ast, \mathbf{w}^\ast$.
-    4. Check acute wind-to-chord angle $\beta _ w$ using active transport wind ($\mathbf{w} _ {\text{ext}}$ in `EXTERNAL` mode, else $\bar{\mathbf{w}} _ k$). If $\lVert \mathbf{w} _ {\text{align}} \rVert _ 2 > \epsilon _ w$ and $\beta _ w > \text{config.max\_extrapolated\_wind\_angle\_deg}$, mark `wind_misaligned = True` (setting edge and total fluxes to `NaN` while populating diamond geometry, `co2_ref_ppm`, `wind_divergence_m2_s`, `edges`, and `asv_details`).
+    4. Check acute wind-to-chord angle $\beta _ w$ using active transport wind (using $\mathbf{w} _ {\text{ext}}$ in `EXTERNAL` mode, else $\bar{\mathbf{w}} _ k$). If $\lVert \mathbf{w} _ {\text{align}} \rVert _ 2 > \epsilon _ w$ and $\beta _ w > \beta _ {w,\max}$ (`config.max_extrapolated_wind_angle_deg`), mark `wind_misaligned = True` (setting edge and total fluxes to `NaN` while populating diamond geometry, `co2_ref_ppm`, `wind_divergence_m2_s`, `edges`, and `asv_details`).
     5. Run the shared 4-edge CCW perimeter loop starting at `id_1`, returning `ErrorBar.TWO_ASV_EXTRAPOLATED`.
 
 ---
@@ -200,7 +200,7 @@ Per [GEMINI.md](../GEMINI.md), every phase writes failing `pytest` tests **first
 
 - Update `test_wind_shift_speed_jump_mblh_ramp_and_worst_case_precedence` Hour 5 expectation (where 2 wind-aligned ASVs with uniform 420 ppm now yield finite `0.0` flux under `ErrorBar.TWO_ASV_EXTRAPOLATED`) and add a Hour 6 cross-wind 2-ASV period asserting `NaN` flux under `ErrorBar.TWO_ASV_EXTRAPOLATED`.
 - Add an end-to-end 2-ASV multi-hour test verifying:
-  - Stage 1 async resampling $\to$ Stage 2 diamond flux (`edges.height == 4 * n_hours`, `aligned_asvs.height == 4 * n_hours` with 2 real + 2 `*` pseudo-ASVs per hour, `n_asvs_total == 2`, `n_asvs_hull == 4`) $\to$ Stage 3 Eulerian column storage $\Phi _ {\text{stor}}$ and `summarize_window(..., max_error_bar=ErrorBar.TWO_ASV_EXTRAPOLATED)`.
+  - Stage 1 async resampling → Stage 2 diamond flux (`edges.height == 4 * n_hours`, `aligned_asvs.height == 4 * n_hours` with 2 real + 2 `*` pseudo-ASVs per hour, `n_asvs_total == 2`, `n_asvs_hull == 4`) → Stage 3 Eulerian column storage $\Phi _ {\text{stor}}$ and `summarize_window(..., max_error_bar=ErrorBar.TWO_ASV_EXTRAPOLATED)`.
 
 #### [MODIFY] [pipeline.py](../src/perimeter_flux/pipeline.py)
 
@@ -217,7 +217,7 @@ Per [GEMINI.md](../GEMINI.md), every phase writes failing `pytest` tests **first
 
 #### [MODIFY] [synthetic.py](../src/perimeter_flux/synthetic.py)
 
-- Add `"two_asv_diamond"` to `SCENARIO_NAMES` and `_SCENARIO_BUILDERS`: deploys `"Oshen1"` and `"Oshen2"` at opposite vertices across the eddy diameter (`vertices[1]` and `vertices[4]`) with steady chord-aligned wind, linear $\text{CO} _ 2$ drawdown gradient, and exact analytical diamond `expected_cdrr_tco2_hr`.
+- Add `"two_asv_diamond"` to `SCENARIO_NAMES` and `_SCENARIO_BUILDERS`: deploys `"Oshen1"` and `"Oshen2"` at opposite vertices across the eddy diameter (`vertices[1]` and `vertices[4]`) with steady chord-aligned wind, linear CO₂ drawdown gradient, and exact analytical diamond `expected_cdrr_tco2_hr`.
 
 #### [MODIFY] [test_acpf_exploration.py](../tests/perimeter_flux/test_acpf_exploration.py)
 
@@ -237,7 +237,7 @@ Per [GEMINI.md](../GEMINI.md), every phase writes failing `pytest` tests **first
 
 #### [MODIFY] [acpf_exploration.py](../notebooks/acpf_exploration.py)
 
-- Add controls for `max_error_bar` (`ErrorBar` filter for `summarize_window` and KPI banner, defaulting to `two_asv_extrapolated`), `diamond_offset_ratio` ($\xi _ {\text{diam}} \in [0.10, 0.50]$), and `max_extrapolated_wind_angle_deg` ($\beta _ {w,\max} \in [15^\circ, 90^\circ]$).
+- Add controls for `max_error_bar` (`ErrorBar` filter for `summarize_window` and KPI banner, defaulting to `two_asv_extrapolated`), `diamond_offset_ratio` $(\xi _ {\text{diam}} \in [0.10, 0.50])$, and `max_extrapolated_wind_angle_deg` $(\beta _ {w,\max} \in [15^\circ, 90^\circ])$.
 
 #### [DELETE] `acpf_exploration.py`
 
@@ -251,13 +251,13 @@ Per [GEMINI.md](../GEMINI.md), every phase writes failing `pytest` tests **first
 
 - **Section 2 (Glossary & Constants)**: Update $N _ {\text{tot}}$ (real valid ASVs) vs. $N _ {\text{hull}}$ (hull boundary vertices, `4` under diamond extrapolation); add collision-free symbols $\xi _ {\text{diam}}$ (`diamond_offset_ratio`, default 0.5), $\beta _ {w,\max}$ (`max_extrapolated_wind_angle_deg`, default 45.0°), $d _ {12}$ (anchor chord length), and $\beta _ w$ (acute wind-to-chord misalignment angle).
 - **Section 3.3**: Add inverse tangent-plane mapping (`local_en_to_latlon`).
-- **Section 5.2 & new Section 5.6**: Specify all 5 degeneracy triggers, anchor-pair selection, $A _ {\text{diam}} < A _ {\min} \implies \text{INSUFFICIENT\_ASVS}$ rule, CCW diamond vertices & `*` naming convention, midpoint $(c^\ast, \mathbf{w}^\ast)$ interpolation, wind-to-chord alignment cutoff, closed-form flux & $\xi _ {\text{diam}}$-invariant areal density $\psi _ {\text{lat}}$, `PER_ASV == UNIFORM_MEAN` identity for $N _ {\text{tot}} = 2$, $\cos^2\beta _ w$ misalignment attenuation, and rationale for discarded alternatives.
+- **Section 5.2 & new Section 5.6**: Specify all 5 degeneracy triggers, anchor-pair selection, $A _ {\text{diam}} < A _ {\min}$ (`ErrorBar.INSUFFICIENT_ASVS`) rule, CCW diamond vertices & `*` naming convention, midpoint $(c^\ast, \mathbf{w}^\ast)$ interpolation, wind-to-chord alignment cutoff, closed-form flux & areal density $\psi _ {\text{lat}}$ invariant to $\xi _ {\text{diam}}$, `PER_ASV == UNIFORM_MEAN` identity for $N _ {\text{tot}} = 2$, $\cos^2\beta _ w$ misalignment attenuation, and rationale for discarded alternatives.
 - **Section 6.3 & Section 7.1**: Update `two_asv_extrapolated` and `insufficient_asvs` table entries and mark 2-ASV diamond extrapolation + alignment cutoff implemented in Section 7.1 item 5.
 - **GitHub math brace-unit budget**: Keep total `sum(1 + count("{"))` across the file strictly below `2,000` by adhering to the [GEMINI.md](../GEMINI.md) portable LaTeX and plain-text unit rules.
 
 #### [MODIFY] [measurement.md](measurement.md)
 
-- Update Section 3.2 (Rank 6) and Section 3.3 (Factor 6: Number of Deployed ASVs) to document the operational 2-ASV diamond extrapolation estimator (`ErrorBar.TWO_ASV_EXTRAPOLATED`, $\xi _ {\text{diam}} = 0.5$), its upwind-downwind positioning requirement ($\beta _ w \le 45^\circ$ due to $\cos^2\beta _ w$ sensitivity), and its geometric area scaling ($0.5 d _ {12}^2$ vs. $\frac{\pi}{4} d _ {12}^2$ circular footprint).
+- Update Section 3.2 (Rank 6) and Section 3.3 (Factor 6: Number of Deployed ASVs) to document the operational 2-ASV diamond extrapolation estimator (`ErrorBar.TWO_ASV_EXTRAPOLATED`, $\xi _ {\text{diam}} = 0.5$), its upwind-downwind positioning requirement (requiring $\beta _ w \le 45^\circ$ due to $\cos^2\beta _ w$ sensitivity), and its geometric area scaling (area $0.5 d _ {12}^2$ vs. $\frac{\pi}{4} d _ {12}^2$ circular footprint).
 
 #### [MODIFY] [acpf_implementation_plan.md](acpf_implementation_plan.md)
 
@@ -299,5 +299,5 @@ for p in sorted(pathlib.Path("doc").glob("*.md")):
 2. Select scenario **`two_asv_diamond`**:
    - Confirm Panel 1 plots finite purple `two_asv_extrapolated` markers matching the green analytical ground-truth line (`0.00 tCO₂/hr` residual).
    - Confirm Panel 2 displays the 4-edge CCW square/diamond starting at `Oshen1`, with `*Oshen1-Oshen2` and `*Oshen2-Oshen1` rendered as distinct `"Pseudo-ASV"` markers, outward normals pointing away from the midpoint, and inflow/outflow colors balanced.
-   - Drag the `diamond_offset_ratio` ($\xi _ {\text{diam}}$) slider between `0.10` and `0.50` and verify the diamond aspect ratio and total $\Phi _ {\text{lat}}$ scale linearly while areal flux density $\psi _ {\text{lat}}$ stays invariant.
-   - Confirm Panel 4 (Dual-Sensor $\text{CO} _ 2$ Comparison & Reliability Table) lists only real ASVs (`Oshen1`, `Oshen2`) with zero `*` pseudo-ASV entries.
+   - Drag the `diamond_offset_ratio` $(\xi _ {\text{diam}})$ slider between `0.10` and `0.50` and verify the diamond aspect ratio and total $\Phi _ {\text{lat}}$ scale linearly while areal flux density $\psi _ {\text{lat}}$ stays invariant.
+   - Confirm Panel 4 (Dual-Sensor CO₂ Comparison & Reliability Table) lists only real ASVs (`Oshen1`, `Oshen2`) with zero `*` pseudo-ASV entries.

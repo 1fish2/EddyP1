@@ -1,0 +1,186 @@
+<!--suppress ALL -->
+# ACPF Unified Mathematical Symbol & Constant Glossary
+
+This document is the canonical, collision-free glossary of mathematical symbols, physical constants, and configuration parameters shared across [acpf_math.md](acpf_math.md), [measurement.md](measurement.md), and [science_background.md](science_background.md).
+
+- **Code Identifiers**: Identifiers matching existing Python symbols in `src/perimeter_flux/` are shown verbatim (for example, `hull_area_m2` or `WGS84_SEMI_MAJOR_M`). Identifiers for field-experiment or deferred symbols not yet implemented in Python follow the same naming conventions (marked with `*(proposed)*` or `*(deferred)*`) to support code comments and future searches.
+- **Sorting Convention**: Entries within each section are alphabetized by their base Latin letter (`A`–`Z`, case-insensitive), followed by Greek letters in English alphabetical order (`alpha`, `beta`, `gamma`, `delta`, `epsilon`, `zeta`, `eta`, `theta`, `kappa`, `lambda`, `nu`, `xi`, `tau`, `phi`, `psi`, `omega`).
+
+---
+
+## 1. Time, Indexing, and Counts
+
+| Symbol | Code Identifier | Units | Definition |
+| :--- | :--- | :--- | :--- |
+| $e$ | `edge_idx` | — | Index of a CCW perimeter edge from vertex $e$ to $(e + 1) \bmod N _ {\text{hull}}$, where vertex 0 has the alphabetically smallest real `asv_id` on the hull. |
+| $i$ | `asv_idx` | — | Index of a valid ASV in period $k$, $i \in \lbrace 0, \dots, N _ {\text{tot}} - 1 \rbrace$. |
+| $\mathcal{K} _ {\text{valid}},\thinspace \mathcal{K} _ {\text{net}}$ | `valid_lat`, `valid_net` | set | Subsets of period indices in $(t _ k - \tau _ {\text{win}},\thinspace t _ k]$ meeting the `ErrorBar` filter with finite $\Phi _ {\text{lat}}$ (count `n_periods_valid`) and additionally finite $\Phi _ {\text{stor}}$ $(\mathcal{K} _ {\text{net}} \subseteq \mathcal{K} _ {\text{valid}})$. |
+| $K _ {\text{win}}$ | `window_periods` | count | Nominal integer number of $\Delta t$ aggregation steps in the rolling window. |
+| $N _ {\text{hull}}$ | `n_asvs_hull` | count | Number of vertices forming the outer CCW perimeter polygon (where $N _ {\text{hull}} \le N _ {\text{tot}}$ on regular hulls, and `n_asvs_hull = 4` with 2 real + 2 `*` pseudo-ASVs under diamond extrapolation). |
+| $N _ {\text{tot}}$ | `n_asvs_total` | count | Number of real valid ASVs with usable position, wind, and CO₂ in period $k$. |
+| $t$ | `t` | s | Continuous UTC time (epoch seconds as `float64`). |
+| $t _ k$ | `period_start` | s | Start timestamp of discrete period $k$; period $k$ covers $[t _ k,\thinspace t _ k + \Delta t)$. |
+| $\Delta t$ | `time_interval` | s | Duration of one aggregation step (named constant `DEFAULT_TIME_INTERVAL = timedelta(hours=1)`, i.e., 3600 s). |
+| $\Delta t _ {\text{gap,max}}$ | `max_interp_gap` | s | Maximum silence gap between consecutive raw observations of an ASV that may be bridged by interpolation (default $3\thinspace \Delta t$). |
+| $\tau _ {\text{adv}}$ | `advection_timescale_s` *(proposed)* | s (or hr) | Air-mass advective transit time across the eddy $(D _ {\text{eddy}} / s _ {\text{poly}})$. |
+| $\tau _ {\text{camp}}$ | `campaign_duration_d` *(proposed)* | d | Total field measurement campaign duration on the eddy. |
+| $\tau _ {\text{eq}}$ | `equilibration_timescale_d` *(proposed)* | d | Carbonate-buffered ocean mixed-layer air-sea CO₂ equilibration e-folding timescale. |
+| $\tau _ {\text{win}}$ | `window_duration` | s (or hr / d) | Trailing multi-period rolling-window duration $(\tau _ {\text{win}} = K _ {\text{win}}\thinspace \Delta t > 0)$, covering $(t _ k - \tau _ {\text{win}},\thinspace t _ k]$. |
+
+---
+
+## 2. Geodesy & Polygon Geometry
+
+| Symbol | Code Identifier | Units | Value / Definition |
+| :--- | :--- | :--- | :--- |
+| $A _ {\text{diam}}$ | `hull_area_m2` | m² | Enclosed 2D area $\xi _ {\text{diam}} d _ {12}^2$ of the extrapolated 4-vertex diamond ([acpf_math.md](acpf_math.md) Section 5.6). |
+| $A _ {\text{hull}}$ | `hull_area_m2` | m² | Enclosed 2D polygon area (`hull.volume` in 2D `ConvexHull`). |
+| $a _ {\text{wgs}}$ | `WGS84_SEMI_MAJOR_M` | m | 6,378,137.0 m (exact WGS 84 equatorial semi-major radius). |
+| $b _ {\text{wgs}}$ | `_WGS84_SEMI_MINOR_M` | m | $a _ {\text{wgs}}(1 - f _ {\text{wgs}})$ (≈ 6,356,752.314245 m, WGS 84 polar semi-minor radius). |
+| $d _ {12},\thinspace \hat{\mathbf{t}} _ {12}$ | `d12`, `(tx, ty)` | m, 1 | Euclidean chord length $\lVert \mathbf{p} _ {i _ 2} - \mathbf{p} _ {i _ 1} \rVert _ 2$ and unit chord vector between the two furthest real ASVs in diamond extrapolation ([acpf_math.md](acpf_math.md) Section 5.6). |
+| $D _ {\text{eddy}},\thinspace R _ {\text{eddy}}$ | `eddy_diameter_m`, `eddy_radius_m` *(proposed)* | m (or km) | Diameter and radius of the target downwelling ocean eddy $(D _ {\text{eddy}} = 2 R _ {\text{eddy}})$. |
+| $e _ {\text{wgs}}^2$ | `WGS84_E2` | 1 | $2 f _ {\text{wgs}} - f _ {\text{wgs}}^2$ (≈ 0.00669437999014132, first eccentricity squared). |
+| $e _ {\text{wgs}}^{\prime 2}$ | `_WGS84_EP2` | 1 | $e _ {\text{wgs}}^2 / (1 - e _ {\text{wgs}}^2)$ (≈ 0.00673949674227643, second eccentricity squared). |
+| $f _ {\text{wgs}}$ | `WGS84_FLATTENING` | 1 | 1 / 298.257223563 (exact WGS 84 flattening). |
+| $h _ {\text{ellip}}$ | `ellipsoid_height_m` *(proposed)* | m | Ellipsoidal height along the outward surface normal (0 for sea-surface ASVs). |
+| $L _ e$ | `edge_length_m` | m | Length of CCW hull edge $e$ ([acpf_math.md](acpf_math.md) Section 5.3). |
+| $L _ {\text{mix}}$ | `mixing_fetch_m` *(proposed)* | m (or km) | Downwind horizontal fetch required for convective turbulence to mix a surface flux anomaly across $H _ {\text{MBL}}$. |
+| $L _ {\text{perim}}$ | `hull_perimeter_m` | m | Total perimeter length $\sum _ e L _ e$ (`hull.area` in 2D `ConvexHull`). |
+| $\hat{\mathbf{n}} _ e = (n _ {e,x}, n _ {e,y})^\top$ | `(normal_x, normal_y)` | 1 | Outward-pointing unit normal to CCW edge $e$ ([acpf_math.md](acpf_math.md) Section 5.3). |
+| $\mathbf{p} _ i = (x _ i, y _ i)^\top$ | `xy_m` | m | 2D local metric coordinates of ASV $i$ (where $x$ = East, $y$ = North). |
+| $\mathbf{P}$ | `xy_m` | m | $N _ {\text{tot}} \times 2$ matrix whose rows are the local EN coordinate vectors $\mathbf{p} _ i^\top$ for all valid ASVs in period $k$. |
+| $\bar{\mathbf{p}}$ | `np.mean(xy_m, axis=0)` | m | 2D arithmetic centroid of the projected local EN coordinates. |
+| $\tilde{\mathbf{P}}$ | `centered` | m | Mean-centered coordinate matrix $\mathbf{P} - \mathbf{1}\bar{\mathbf{p}}^\top$ used for the collinearity rank test. |
+| $Q _ {\text{iso}}$ | `hull_compactness` | 1 | Isoperimetric quotient (Polsby-Popper score, [acpf_math.md](acpf_math.md) Section 5.2). |
+| $\mathbf{R} _ {\text{enu}}(\phi _ 0, \lambda _ 0)$ | `enu_rotation_matrix` | 1 | 3×3 orthonormal rotation matrix from ECEF displacements to local East-North-Up (ENU) ([acpf_math.md](acpf_math.md) Section 3.3). |
+| $R _ {\text{patch}}$ | `patch_radius_m` *(proposed)* | m (or km) | Effective radius of the fertilized low $p\text{CO} _ 2$ surface ocean patch. |
+| $R _ {\text{ring}}$ | `ring_radius_m` *(proposed)* | m (or km) | Radial standoff distance of the ASV perimeter array from the eddy center. |
+| $r _ {\text{xy}}$ | `p` | m | Equatorial cylindrical radius $(X^2 + Y^2)^{1/2}$ ([acpf_math.md](acpf_math.md) Section 3.2). |
+| $W _ {\text{plume}}$ | `plume_width_m` *(proposed)* | m (or km) | Cross-wind horizontal width of the downwind atmospheric CO₂ depletion plume at the perimeter. |
+| $\mathbf{X} _ i = (X _ i, Y _ i, Z _ i)^\top$ | `raw_xyz` | m | 3D Earth-Centered Earth-Fixed (ECEF) position of ASV $i$ on the WGS 84 sea-level surface $(h _ {\text{ellip}} = 0)$. |
+| $\mathbf{X} _ {\text{sea},i,k}$ | `ecef_sea` | m | Period-averaged ASV ECEF position re-projected onto the sea-level WGS 84 ellipsoid $(h _ {\text{ellip}} = 0)$. |
+| $\zeta _ {\text{bow}}$ | `theta` | rad | Bowring parametric reduced-latitude starter angle ([acpf_math.md](acpf_math.md) Section 3.2). |
+| $\Delta \vartheta _ {\max}$ | `max_azimuthal_gap_deg` *(proposed)* | deg (or rad) | Maximum azimuthal angular gap between adjacent hull ASVs as viewed from the eddy centroid. |
+| $\lambda$ | `longitude` | rad (inputs in deg) | Geodetic longitude (East positive). |
+| $\lambda _ 0$ | `origin_lon` | rad | Reference longitude of the local ENU tangent plane origin, computed from the 3D ECEF centroid $\bar{\mathbf{X}}$. |
+| $\nu(\phi)$ | `nu` | m | Prime vertical radius of curvature ([acpf_math.md](acpf_math.md) Section 3.1). |
+| $\phi$ | `latitude` | rad (inputs in deg) | Geodetic latitude (North positive). |
+| $\phi _ 0$ | `origin_lat` | rad | Reference latitude of the local ENU tangent plane origin, computed from the 3D ECEF centroid $\bar{\mathbf{X}}$. |
+
+---
+
+## 3. Wind, Motion, and CO₂ Measurements
+
+| Symbol | Code Identifier | Units | Definition |
+| :--- | :--- | :--- | :--- |
+| $b _ i(t)$ | `co2_bias_ppm` *(proposed)* | ppm | Time-varying systematic calibration bias of reconciled CO₂ on ASV $i$ relative to the fleet reference. |
+| $c _ i$ | `co2_ppm` | ppm | Reconciled dry-air CO₂ mole fraction for ASV $i$. |
+| $c _ {i,1},\thinspace c _ {i,2}$ | `co2_1`, `co2_2` | ppm | Period-averaged dry-air CO₂ mole fractions (μmol mol⁻¹) from sensors 1 and 2 on ASV $i$. |
+| $\bar{c} _ {\text{box},k}$ | `box_mean_co2_ppm` | ppm | Spatial mean CO₂ mole fraction across all valid ASVs in period $k$. |
+| $\bar{c} _ e$ | `edge_co2_ppm` | ppm | Mean dry-air CO₂ mole fraction along hull edge $e$. |
+| $c _ {\text{ref}}$ | `co2_ref_ppm` | ppm | Reference hull-mean background CO₂ mole fraction subtracted before edge flux multiplication. |
+| $\Delta c _ {\text{sig}}$ | `co2_drawdown_signal_ppm` *(proposed)* | ppm | True bulk-MBL cross-eddy dry-air CO₂ drawdown signal $(c _ {\text{upwind}} - c _ {\text{downwind}} > 0\text{ for ocean uptake})$. |
+| $\delta c _ i$ | `co2_sensor_diff_ppm` | ppm | Absolute dual-sensor discrepancy $\lvert c _ {i,1} - c _ {i,2} \rvert$ on ASV $i$. |
+| $D _ w$ | `wind_divergence_m2_s` | m² s⁻¹ | Raw discrete horizontal wind divergence around the hull using local per-ASV edge winds $\mathbf{w} _ {e,\text{local}}$. |
+| $r _ {\text{const},i,k}$ | `wind_constancy` | 1 | Intra-period wind vector constancy ([acpf_math.md](acpf_math.md) Section 4.3; 1 = steady direction, 0 = complete turning cancellation). |
+| $s _ {\text{asv},i,k}$ | `asv_drift_speed_m_s` | m s⁻¹ | Frame-invariant scalar horizontal ground/drift speed of ASV $i$ between adjacent periods $k - 1$ and $k$ (with per-period maximum `max_asv_drift_speed_m_s`). |
+| $s _ i(t),\thinspace \bar{s} _ {i,k}$ | `s_w`, `s_bar` | m s⁻¹ | Instantaneous scalar wind speed ([acpf_math.md](acpf_math.md) Section 4.3) and its time-weighted period average on ASV $i$. |
+| $s _ {\text{poly},k}$ | `mean_wind_speed_m_s` | m s⁻¹ | Magnitude of the polygon-mean wind vector $\lVert \bar{\mathbf{w}} _ k \rVert _ 2$ in period $k$. |
+| $\mathbf{w} _ {\text{asv},e}$ | `edge_asv_drift_wind` *(deferred)* | m s⁻¹ | Theoretical horizontal drift velocity vector of hull edge $e$ in a shared ENU frame for moving-boundary Reynolds subtraction ([acpf_math.md](acpf_math.md) Section 7.2). |
+| $\mathbf{w} _ e$ | `(edge_wind_u, edge_wind_v)` | m s⁻¹ | Effective horizontal wind vector used on hull edge $e$ (selected by `WindMode`). |
+| $\mathbf{w} _ {e,\text{local}}$ | `(w_loc_u, w_loc_v)` | m s⁻¹ | Local midpoint wind vector $\frac{1}{2}(\mathbf{w} _ {e _ 0} + \mathbf{w} _ {e _ 1})$ on hull edge $e$. |
+| $\mathbf{w} _ {\text{ext},k}$ | `(u_wind_ext, v_wind_ext)` | m s⁻¹ | Optional external (e.g., satellite/reanalysis) uniform horizontal wind vector for period $k$. |
+| $\mathbf{w} _ i = (u _ i, v _ i)^\top$ | `(u_wind, v_wind)` | m s⁻¹ | Period-averaged true horizontal Earth-frame wind velocity vector (flow *toward* direction: $u$ Eastward, $v$ Northward) at ASV $i$. |
+| $\bar{\mathbf{w}} _ k = (\bar{u} _ k, \bar{v} _ k)^\top$ | `(mean_wind_u, mean_wind_v)` | m s⁻¹ | Spatial vector mean wind across all valid ASVs in period $k$. |
+| $\beta _ w$ | `beta_deg` | deg (math: rad) | Acute misalignment angle in `[0°, 90°]` between the active transport wind vector and the extrapolated diamond chord axis ([acpf_math.md](acpf_math.md) Section 5.6). |
+| $\theta _ {w,k},\thinspace \Delta \theta _ {w,k}$ | `theta_curr`, `wind_dir_delta_deg` | rad (table: deg) | Wind flow heading angle $\mathrm{atan2}(\bar{v} _ k, \bar{u} _ k) \in (-\pi, \pi]$ (CCW from East) and wrap-safe inter-period shift ([acpf_math.md](acpf_math.md) Section 6.3). |
+
+---
+
+## 4. Atmospheric Thermodynamics & Flux Outputs
+
+| Symbol | Code Identifier | Units | Value / Definition |
+| :--- | :--- | :--- | :--- |
+| $g _ 0$ | `STANDARD_GRAVITY` | m s⁻² | 9.80665 (exact standard gravity). |
+| $H _ {\text{eff}}$ | `effective_mblh_m` | m | Density-weighted effective MBL column height ([acpf_math.md](acpf_math.md) Section 5.5). |
+| $H _ {\text{MBL}}$ | `mblh_m` | m | Marine Boundary Layer Height for period $k$ (required positive input). |
+| $H _ {\text{scale}}$ | `scale_height_m` | m | Hydrostatic isothermal dry-air scale height $R _ d T _ {\text{air}} / g _ 0$. |
+| $M _ {\text{air}}$ | `MOLAR_MASS_DRY_AIR_KG` | kg mol⁻¹ | 0.0289644 (U.S. Standard Atmosphere 1976 dry air). |
+| $M _ {\text{box,1ppm}}$ | `box_co2_mass_per_ppm_tco2` *(proposed)* | tCO₂ ppm⁻¹ | Total CO₂ mass corresponding to a 1 ppm shift inside the enclosed MBL box $(10^{-3} \kappa _ {\text{CO} _ 2} A _ {\text{hull}} H _ {\text{eff}})$. |
+| $M _ {\text{CO} _ 2}$ | `MOLAR_MASS_CO2_KG` | kg mol⁻¹ | 0.0440095 (IUPAC/NIST molar mass of CO₂). |
+| $P _ {\text{atm}}$ | `p_atm_pa` | Pa | Surface barometric pressure (optional; default 101,325.0 Pa). |
+| $P _ {\text{cell}},\thinspace T _ {\text{cell}}$ | `cell_pressure_pa`, `cell_temperature_k` *(proposed)* | Pa, K | Internal optical-bench gas pressure and temperature inside an NDIR CO₂ analyzer. |
+| $R _ d$ | `DRY_AIR_GAS_CONSTANT` | J kg⁻¹ K⁻¹ | $R _ {\text{gas}} / M _ {\text{air}} \approx 287.05796$. |
+| $R _ {\text{gas}}$ | `UNIVERSAL_GAS_CONSTANT` | J mol⁻¹ K⁻¹ | 8.314462618 (CODATA 2018/2022 exact SI value). |
+| $S _ {\text{lat}}$ | `lateral_flux_sensitivity_tco2_hr_ppm` *(proposed)* | tCO₂ hr⁻¹ ppm⁻¹ | Lateral perimeter flux sensitivity per 1 ppm cross-eddy drawdown $(\gamma _ {\text{unit}} \kappa _ {\text{CO} _ 2} H _ {\text{eff}} s _ {\text{poly}} D _ {\text{eddy}})$. |
+| $T _ {\text{air}}$ | `t_air_k` | K | Near-surface air temperature (optional; default 293.15 K = 20 °C). |
+| $V _ {\text{eff},k}$ | `effective_volume_m3` *(proposed)* | m³ | Density-weighted effective MBL control volume $A _ {\text{hull},k} H _ {\text{eff},k}$ ([acpf_math.md](acpf_math.md) Section 6.1). |
+| $x _ {\text{H} _ 2\text{O}}$ | `h2o_mole_fraction` *(proposed)* | mol mol⁻¹ | Atmospheric water-vapor mole fraction $(\approx e _ v / P _ {\text{atm}})$. |
+| $\gamma _ {\text{unit}}$ | `KG_PER_S_TO_T_PER_HR` | (tCO₂ hr⁻¹)/(kg s⁻¹) | 3600 / 1000 = 3.6 (exact). |
+| $\kappa _ {\text{CO} _ 2}$ | `co2_mass_per_ppm_kg_m3` | kg m⁻³ ppm⁻¹ | Surface mass concentration of CO₂ per 1 ppm dry-air mole fraction ([acpf_math.md](acpf_math.md) Section 5.5). |
+| $\Phi _ {\text{edge},e}$ | `edge_outward_flux_tco2_hr` | tCO₂ hr⁻¹ | Outward lateral CO₂ mass flux across edge $e$ (positive = leaving polygon). |
+| $\Phi _ {\text{lat}}$ | `lateral_cdrr_tco2_hr` | tCO₂ hr⁻¹ | Net Carbon Dioxide Removal Rate estimated from horizontal (lateral) perimeter flux alone, before adding column storage (positive = net ocean uptake/removal). |
+| $\Phi _ {\text{mCDR}},\thinspace \Phi _ {\text{nat}}$ | `mcdr_cdrr_tco2_hr`, `natural_cdrr_tco2_hr` *(proposed)* | tCO₂ hr⁻¹ | Anthropogenic mCDR additionality removal rate and natural baseline eddy air-sea removal rate $(\Phi _ {\text{net}} = \Phi _ {\text{mCDR}} + \Phi _ {\text{nat}})$. |
+| $\Phi _ {\text{net}}$ | `storage_adjusted_cdrr_tco2_hr` | tCO₂ hr⁻¹ | Storage-adjusted surface CDRR ([acpf_math.md](acpf_math.md) Section 6.1). |
+| $\Phi _ {\text{stor}}$ | `storage_flux_tco2_hr` | tCO₂ hr⁻¹ | Eulerian column storage contribution to surface CDRR. |
+| $\psi _ {\text{lat}},\thinspace \psi _ {\text{net}}$ | `lateral_cdrr_tco2_km2_hr`, `storage_adjusted_cdrr_tco2_km2_hr` | tCO₂ km⁻² hr⁻¹ | Areal removal flux densities (removal rate per unit enclosed ocean surface area, i.e., $\Phi$ divided by $A _ {\text{hull}}$ in km²). |
+
+---
+
+## 5. Configuration & Quality-Assurance Threshold Constants (`ACPFConfig`)
+
+| Symbol | Code Identifier | Units | Default / Definition |
+| :--- | :--- | :--- | :--- |
+| $A _ {\min}$ | `min_hull_area_m2` | m² | 10⁶ m² (1 km²) minimum enclosing hull area to reject degenerate hulls. |
+| $Q _ {\text{iso,min}}$ | `min_hull_compactness` | 1 | 0.05 minimum Polsby-Popper compactness to reject nearly collinear slivers. |
+| $r _ {\text{const,min}}$ | `min_wind_constancy` | 1 | 0.80 minimum intra-period wind vector constancy before flagging unstable wind. |
+| $\beta _ {w,\max}$ | `max_extrapolated_wind_angle_deg` | deg | 45.0° maximum acute wind-to-chord misalignment angle in `(0°, 90°]` for diamond extrapolation (`DEFAULT_MAX_EXTRAPOLATED_WIND_ANGLE_DEG`). |
+| $\delta _ {\text{CO} _ 2,\max}$ | `max_co2_sensor_diff_ppm` | ppm | 2.0 ppm dual-sensor discrepancy warning threshold. |
+| $\epsilon _ w$ | `MIN_WIND_SPEED_EPS` | m s⁻¹ | 10⁻⁹ m s⁻¹ zero-wind guard for constancy and heading denominators. |
+| $\eta _ {H,\max}$ | `max_mblh_rel_change` | 1 | 0.25 (25%) maximum relative inter-period MBLH change. |
+| $\eta _ {w,\max}$ | `max_wind_speed_rel_change` | 1 | 0.35 (35%) maximum relative inter-period wind speed change. |
+| $\Delta \theta _ {w,\max}$ | `max_wind_dir_change_deg` | deg (math: rad) | 30.0° maximum inter-period wind direction shift before flagging unstable wind. |
+| $\xi _ {\text{diam}}$ | `diamond_offset_ratio` | 1 | 0.5 perpendicular midpoint-to-pseudo-ASV offset ratio in `(0, 0.5]` relative to $d _ {12}$ (`DEFAULT_DIAMOND_OFFSET_RATIO`). |
+| — | `PSEUDO_ASV_PREFIX` | — | `"*"` reserved prefix identifying extrapolated pseudo-ASV names (`"*{id_1}-{id_2}"`). |
+
+---
+
+## 6. Platform Kinematics & Boundary-Layer Reference
+
+Symbols below cover 6-DOF vessel kinematics ([science_background.md](science_background.md)) and deferred boundary-layer physics ([acpf_math.md](acpf_math.md) Section 7).
+
+| Symbol | Code Identifier | Units | Definition |
+| :--- | :--- | :--- | :--- |
+| $c _ {\text{free}}$ | `co2_free_trop_ppm` *(proposed)* | ppm | Free-tropospheric CO₂ mole fraction above $H _ {\text{MBL}}$. |
+| $c _ {p,d}$ | `DRY_AIR_CP_J_KG_K` *(proposed)* | J kg⁻¹ K⁻¹ | Isobaric specific heat of dry air (≈ 1004.67). |
+| $e _ v$ | `water_vapor_pressure_pa` *(proposed)* | Pa | Partial pressure of atmospheric water vapor. |
+| $K _ h$ | `eddy_diffusivity_m2_s` *(proposed)* | m² s⁻¹ | Horizontal turbulent eddy diffusivity ([acpf_math.md](acpf_math.md) Section 7.2). |
+| $\mathrm{Pe}$ | `peclet_number` *(proposed)* | 1 | Advective Péclet number $s _ {\text{poly}} D _ {\text{eddy}} / K _ h$ ([acpf_math.md](acpf_math.md) Section 7.2). |
+| $\mathbf{R} _ {\text{body}\to\text{enu}}$ | `r_body_to_enu` *(proposed)* | 1 | 3×3 attitude rotation matrix mapping tilted ASV body vectors to local Earth horizontal/vertical ENU axes. |
+| $\mathbf{r} _ {\text{mast}}$ | `r_mast_m` *(proposed)* | m | Body-frame lever-arm vector from hull center of rotation to masthead anemometer. |
+| $u _ \ast$ | `friction_velocity_m_s` *(proposed)* | m s⁻¹ | Surface-layer friction velocity. |
+| $\mathbf{v} _ {\text{hull}} = (v _ {\text{surge}}, v _ {\text{sway}}, v _ {\text{heave}})^\top$ | `v_hull_m_s` *(proposed)* | m s⁻¹ | Instantaneous 3D translational velocity of the ASV hull center of motion (surge, sway/leeway, heave). |
+| $\mathbf{w} _ {\text{app}}$ | `w_app_m_s` *(proposed)* | m s⁻¹ | Raw apparent wind velocity vector measured in the moving, tilted masthead sensor frame. |
+| $w _ {\text{ent}}$ | `entrainment_velocity_m_s` *(proposed)* | m s⁻¹ | Top-of-MBL entrainment velocity across the capping inversion. |
+| $w _ \ast$ | `convective_velocity_m_s` *(proposed)* | m s⁻¹ | Convective Deardorff velocity scale. |
+| $z _ 0$ | `roughness_length_m` *(proposed)* | m | Sea-surface aerodynamic roughness length. |
+| $z _ {\text{anem}},\thinspace z _ {\text{int}}$ | `anemometer_height_m`, `intake_height_m` *(proposed)* | m | Heights of the ASV anemometer and CO₂ gas intake above mean sea level (roughly 0.5–1.5 m on micro-ASVs). |
+| $\alpha _ {\text{roll}},\thinspace \alpha _ {\text{pitch}},\thinspace \alpha _ {\text{yaw}}$ | `alpha_roll_rad`, `alpha_pitch_rad`, `alpha_yaw_rad` *(proposed)* | rad | Monohull sailboat 3D attitude Euler angles: roll/heel, pitch/trim, and yaw/heading. |
+| $\beta _ {\text{ek}}$ | `ekman_turning_rad` *(proposed)* | rad (or deg) | Ekman wind directional turning angle between surface anemometer height $z _ {\text{anem}}$ and bulk MBL transport. |
+| $\Gamma _ d$ | `DRY_ADIABATIC_LAPSE_K_M` *(proposed)* | K m⁻¹ | Dry-adiabatic lapse rate $g _ 0 / c _ {p,d}$ (≈ 9.76 K km⁻¹, [acpf_math.md](acpf_math.md) Section 7.2). |
+| $\kappa _ {\text{vk}}$ | `VON_KARMAN_CONST` *(proposed)* | 1 | Von Kármán constant (≈ 0.40). |
+| $\omega _ {\text{hull}}$ | `omega_hull_rad_s` *(proposed)* | rad s⁻¹ | Body-frame 3D angular velocity vector of the ASV hull measured by onboard AHRS/IMU. |
+
+---
+
+## 7. Air-Sea Carbon Exchange & Ocean Mixed-Layer Physics
+
+Symbols below characterize ocean surface carbonate chemistry and air-sea gas exchange in [measurement.md](measurement.md).
+
+| Symbol | Code Identifier | Units | Definition |
+| :--- | :--- | :--- | :--- |
+| $h _ {\text{OML}}$ | `ocean_mixed_layer_depth_m` *(proposed)* | m | Ocean surface mixed-layer depth. |
+| $K _ {0,\text{sol}}$ | `co2_solubility_mol_m3_uatm` *(proposed)* | mol m⁻³ μatm⁻¹ | Solubility of CO₂ in seawater (function of sea-surface temperature and salinity). |
+| $k _ {\text{gas}}$ | `gas_transfer_velocity_m_s` *(proposed)* | m s⁻¹ (or cm hr⁻¹) | Air-sea CO₂ gas transfer (piston) velocity, scaling approximately quadratically with 10 m wind speed $U _ {10}$. |
+| $p\text{CO} _ {2,\text{sea}},\thinspace p\text{CO} _ {2,\text{air}}$ | `pco2_sea_uatm`, `pco2_air_uatm` *(proposed)* | μatm | Partial pressure of CO₂ in surface seawater and near-surface air; $\Delta p\text{CO} _ 2 = p\text{CO} _ {2,\text{sea}} - p\text{CO} _ {2,\text{air}}$. |
+| $\mathrm{RF}$ | `revelle_factor` *(proposed)* | 1 | Ocean carbonate Revelle buffer factor $(\partial \ln p\text{CO} _ 2 / \partial \ln \text{DIC} \approx 8\text{–}14)$. |

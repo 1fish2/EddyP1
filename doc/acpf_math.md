@@ -1,9 +1,9 @@
 <!--suppress ALL -->
 # Atmospheric CO₂ Perimeter Flux (ACPF) Mathematical Specification
 
-This document is the persistent mathematical reference for the EddyP1 Atmospheric CO₂ Perimeter Flux (ACPF) analysis pipeline. All symbols are globally unique across sections (zero symbol collisions). Each implementation module mirrors the relevant equations and glossary entries inline next to its algorithm stage.
+This document is the persistent mathematical reference for the EddyP1 Atmospheric CO₂ Perimeter Flux (ACPF) analysis pipeline. All symbols are globally unique across sections (zero symbol collisions) and are cataloged in [symbols.md](symbols.md). Each implementation module mirrors the relevant equations and glossary entries inline next to its algorithm stage.
 
-- **Scope distinction**: This file specifies **post-collection mathematical formulations, coordinate transformations, quality-assurance rules, and software analysis refinements** applied to collected telemetry. Companion field experiment design and pre-collection signal-to-noise factors (eddy selection, fleet sizing, ASV positioning, gas drying, and calibration protocols) are documented in [measurement.md](measurement.md).
+- **Scope distinction**: This file specifies **post-collection mathematical formulations, coordinate transformations, quality-assurance rules, and software analysis refinements** applied to collected telemetry. Companion field experiment design and pre-collection signal-to-noise factors (eddy selection, fleet sizing, ASV positioning, gas drying, and calibration protocols) are documented in [measurement.md](measurement.md), and general scientific/oceanographic background is in [science_background.md](science_background.md).
 - **Reference methodology**: Fiekowsky, P., Vijay, A., & Jami, A. (2026), *Measuring large-scale mCDR using a novel Atmospheric CO₂ Perimeter Flux (ACPF) method*, Frontiers in Climate, DOI `10.3389/fclim.2026.1941538`.
 
 ---
@@ -38,7 +38,7 @@ $$
 
 ---
 
-### 1.2 Domain Terminology, Acronyms & Monohull Sailboat 6-DOF Kinematics
+### 1.2 Domain Terminology & Acronyms
 
 #### Key Science & Engineering Terms
 
@@ -57,26 +57,7 @@ $$
   - **SOG / COG (Speed / Course Over Ground)**: Vessel translational ground speed and track bearing measured by GPS, distinct from hull heading due to cross-wind **leeway** (sideways aerodynamic slip through the water) and ocean surface currents.
   - **AHRS / IMU (Attitude and Heading Reference System / Inertial Measurement Unit)**: Onboard 3-axis gyroscopes, accelerometers, and magnetometers fused with GPS to estimate real-time 3D vessel attitude and angular rates.
 
-#### Monohull Sailboat Six Degrees of Freedom (6-DOF) & Sensor Impacts
-
-A monohull sailboat moving through wind and ocean waves experiences continuous motion in **six degrees of freedom**—three linear translations of its center of motion and three angular rotations around body axes (symbols defined in Section 2.6):
-
-| Degree of Freedom | Sailing Terminology | Motion Axis & Physical Driver | Impact on Masthead Anemometer & CO₂ Intake |
-| :--- | :--- | :--- | :--- |
-| **1. Surge** | Surfing / wave deceleration | Linear fore-and-aft translation along the longitudinal bow-stern axis as waves overtake or oppose the hull. | Directly adds/subtracts longitudinal speed to head-on AWS; zero-mean over wave cycles if unaliased, net positive along forward SOG. |
-| **2. Sway** | **Leeway** & lateral wave push | Linear port-starboard sideways translation driven by aerodynamic side force on the sail and lateral wave orbital motion. | Skews AWA laterally relative to bow heading; compass heading alone misses leeway angle (3°–10°), requiring GPS velocity vector subtraction. |
-| **3. Heave** | Rising on crests / dropping into troughs | Linear vertical up-and-down translation with ocean swell height $\Delta z$. | Modulates ambient pressure by $\Delta P \approx -\rho g _ 0 \Delta z$ (~12 Pa m⁻¹); projects vertical velocity into tilted anemometers; deep wave troughs shelter low (~1 m) masts from ambient wind. |
-| **4. Roll** | **Heel** (steady) & **rolling** (dynamic) | Rotation around the longitudinal fore-aft axis: steady windward-to-leeward lean (**heel**, often 10°–30°) plus wave-driven lateral **roll**. | Tilts the anemometer horizontal plane (biasing horizontal wind by $\cos\alpha _ {\text{roll}}$ and projecting vertical wind gusts onto horizontal axes); swings the masthead laterally at $\omega _ {\text{roll}} z _ {\text{anem}}$; extreme knockdowns immerse low-freeboard gas intakes. |
-| **5. Pitch** | **Trim** (steady) & **pitching** / hobby-horsing | Rotation around the transverse port-starboard axis as the bow rises over crests and plunges into troughs. | Swings the masthead fore-and-aft like an inverted pendulum with tangential velocity $\omega _ {\text{pitch}} z _ {\text{anem}}$ (0.5–2 m s⁻¹), injecting strong wave-period apparent-wind spikes. |
-| **6. Yaw** | Heading, weathercocking & broaching | Rotation around the vertical mast axis from autopilot rudder corrections, sail weather-helm torque, and quartering seas. | Rotates body-frame wind angles continuously; rapid yaw oscillations degrade scalar-vs-vector wind agreement, captured directly by $r _ {\text{const},i} < 1$. |
-
-To convert raw mast-frame apparent wind into true 3D Earth-frame wind, the ASV's onboard AHRS/GPS processor applies rigid-body 3D de-tilting and subtracts both translational hull velocity and rotational lever-arm velocity upstream of Stage 1:
-
-$$
-\mathbf{w} _ {\text{true,3D}} = \mathbf{R} _ {\text{body}\to\text{enu}}(\alpha _ {\text{roll}}, \alpha _ {\text{pitch}}, \alpha _ {\text{yaw}})\thinspace \left(\mathbf{w} _ {\text{app}} + \omega _ {\text{hull}} \times \mathbf{r} _ {\text{mast}}\right) + \mathbf{v} _ {\text{hull}}
-$$
-
-Residual zero-mean wave and steering oscillations remaining in the transmitted horizontal components $\mathbf{w} _ i = (u _ i, v _ i)^\top$ cancel under Stage 1 vector interval integration, while their amplitude is monitored via intra-period wind constancy $r _ {\text{const},i,k}$.
+For monohull sailboat six-degree-of-freedom (6-DOF) kinematics and sensor impacts, see [science_background.md](science_background.md) Section 4.
 
 ---
 
@@ -118,131 +99,7 @@ flowchart LR
 
 ## 2. Symbol Glossary & Constants
 
-### 2.1 Time, Indexing, and Counts
-
-| Symbol | Code Identifier | Units | Definition |
-| :--- | :--- | :--- | :--- |
-| $t$ | `t` | s | Continuous UTC time (epoch seconds as `float64`). |
-| $t _ k$ | `period_start` | s | Start timestamp of discrete period $k$; period $k$ covers $[t _ k,\thinspace t _ k + \Delta t)$. |
-| $\Delta t$ | `time_interval` | s | Duration of one aggregation step (named constant `DEFAULT_TIME_INTERVAL = timedelta(hours=1)`, i.e., 3600 s). |
-| $\Delta t _ {\text{gap,max}}$ | `max_interp_gap` | s | Maximum silence gap between consecutive raw observations of an ASV that may be bridged by interpolation (default $3\thinspace \Delta t$). |
-| $\tau _ {\text{win}}$ | `window_duration` | s (or hr / d) | Trailing multi-period rolling-window duration $(\tau _ {\text{win}} = K _ {\text{win}}\thinspace \Delta t > 0)$, covering $(t _ k - \tau _ {\text{win}},\thinspace t _ k]$. |
-| $K _ {\text{win}}$ | `window_periods` | count | Nominal integer number of $\Delta t$ aggregation steps in the window. |
-| $\mathcal{K} _ {\text{valid}},\thinspace \mathcal{K} _ {\text{net}}$ | `valid_lat`, `valid_net` | set | Subsets of period indices in $(t _ k - \tau _ {\text{win}},\thinspace t _ k]$ meeting the `ErrorBar` filter with finite $\Phi _ {\text{lat}}$ (count `n_periods_valid`) and additionally finite $\Phi _ {\text{stor}}$ $(\mathcal{K} _ {\text{net}} \subseteq \mathcal{K} _ {\text{valid}})$. |
-| $i$ | `asv_idx` | — | Index of a valid ASV in period $k$, $i \in \lbrace 0, \dots, N _ {\text{tot}} - 1 \rbrace$. |
-| $N _ {\text{tot}}$ | `n_asvs_total` | count | Number of real valid ASVs with usable position, wind, and CO₂ in period $k$. |
-| $N _ {\text{hull}}$ | `n_asvs_hull` | count | Number of vertices forming the outer CCW perimeter polygon (where $N _ {\text{hull}} \le N _ {\text{tot}}$ on regular hulls, and `n_asvs_hull = 4` with 2 real + 2 `*` pseudo-ASVs under diamond extrapolation). |
-| $e$ | `edge_idx` | — | Index of a CCW perimeter edge from vertex $e$ to $(e + 1) \bmod N _ {\text{hull}}$, where vertex 0 has the alphabetically smallest real `asv_id` on the hull. |
-
-### 2.2 Geodesy & Polygon Geometry
-
-| Symbol | Code Identifier | Units | Value / Definition |
-| :--- | :--- | :--- | :--- |
-| $a _ {\text{wgs}}$ | `WGS84_SEMI_MAJOR_M` | m | 6,378,137.0 m (exact WGS 84 equatorial semi-major radius). |
-| $f _ {\text{wgs}}$ | `WGS84_FLATTENING` | 1 | 1 / 298.257223563 (exact WGS 84 flattening). |
-| $b _ {\text{wgs}}$ | `_WGS84_SEMI_MINOR_M` | m | $a _ {\text{wgs}}(1 - f _ {\text{wgs}})$ (≈ 6,356,752.314245 m, WGS 84 polar semi-minor radius). |
-| $e _ {\text{wgs}}^2$ | `WGS84_E2` | 1 | $2 f _ {\text{wgs}} - f _ {\text{wgs}}^2$ (≈ 0.00669437999014132, first eccentricity squared). |
-| $e _ {\text{wgs}}^{\prime 2}$ | `_WGS84_EP2` | 1 | $e _ {\text{wgs}}^2 / (1 - e _ {\text{wgs}}^2)$ (≈ 0.00673949674227643, second eccentricity squared). |
-| $\phi,\thinspace \lambda$ | `latitude`, `longitude` | rad (inputs in deg) | Geodetic latitude (North positive) and longitude (East positive). |
-| $h _ {\text{ellip}}$ | — | m | Ellipsoidal height along the outward surface normal (0 for sea-surface ASVs). |
-| $\phi _ 0,\thinspace \lambda _ 0$ | `origin_lat`, `origin_lon` | rad | Reference origin of the local ENU tangent plane, computed from the 3D ECEF centroid $\bar{\mathbf{X}}$. |
-| $r _ {\text{xy}},\thinspace \zeta _ {\text{bow}}$ | `p`, `theta` | m, rad | Equatorial cylindrical radius $(X^2 + Y^2)^{1/2}$ and Bowring parametric reduced-latitude starter angle (Section 3.2). |
-| $\nu(\phi)$ | `nu` | m | Prime vertical radius of curvature (Section 3.1). |
-| $\mathbf{X} _ i = (X _ i, Y _ i, Z _ i)^\top$ | `raw_xyz` | m | 3D Earth-Centered Earth-Fixed (ECEF) position of ASV $i$ on the WGS 84 sea-level surface $(h _ {\text{ellip}} = 0)$. |
-| $\mathbf{X} _ {\text{sea},i,k}$ | `ecef_sea` | m | Period-averaged ASV ECEF position re-projected onto the sea-level WGS 84 ellipsoid $(h _ {\text{ellip}} = 0)$. |
-| $\mathbf{R} _ {\text{enu}}(\phi _ 0, \lambda _ 0)$ | `enu_rotation_matrix` | 1 | 3×3 orthonormal rotation matrix from ECEF displacements to local East-North-Up (ENU) (Section 3.3). |
-| $\mathbf{p} _ i = (x _ i, y _ i)^\top$ | `xy_m` | m | 2D local metric coordinates of ASV $i$ (where $x$ = East, $y$ = North). |
-| $\mathbf{P}$ | `xy_m` | m | $N _ {\text{tot}} \times 2$ matrix whose rows are the local EN coordinate vectors $\mathbf{p} _ i^\top$ for all valid ASVs in period $k$. |
-| $\bar{\mathbf{p}}$ | `np.mean(xy_m, axis=0)` | m | 2D arithmetic centroid of the projected local EN coordinates. |
-| $\tilde{\mathbf{P}}$ | `centered` | m | Mean-centered coordinate matrix $\mathbf{P} - \mathbf{1}\bar{\mathbf{p}}^\top$ used for the collinearity rank test. |
-| $L _ e$ | `edge_length_m` | m | Length of CCW hull edge $e$ (Section 5.3). |
-| $L _ {\text{perim}}$ | `hull_perimeter_m` | m | Total perimeter length $\sum _ e L _ e$ (`hull.area` in 2D `ConvexHull`). |
-| $A _ {\text{hull}}$ | `hull_area_m2` | m² | Enclosed 2D polygon area (`hull.volume` in 2D `ConvexHull`). |
-| $Q _ {\text{iso}}$ | `hull_compactness` | 1 | Isoperimetric quotient (Polsby-Popper score, Section 5.2). |
-| $\hat{\mathbf{n}} _ e = (n _ {e,x}, n _ {e,y})^\top$ | `(normal_x, normal_y)` | 1 | Outward-pointing unit normal to CCW edge $e$ (Section 5.3). |
-| $d _ {12},\thinspace \hat{\mathbf{t}} _ {12}$ | `d12`, `(tx, ty)` | m, 1 | Euclidean chord length $\lVert \mathbf{p} _ {i _ 2} - \mathbf{p} _ {i _ 1} \rVert _ 2$ and unit chord vector between the two furthest real ASVs in diamond extrapolation (Section 5.6). |
-| $A _ {\text{diam}}$ | `hull_area_m2` | m² | Enclosed 2D area $\xi _ {\text{diam}} d _ {12}^2$ of the extrapolated 4-vertex diamond (Section 5.6). |
-
-### 2.3 Wind, Motion, and CO₂ Measurements
-
-| Symbol | Code Identifier | Units | Definition |
-| :--- | :--- | :--- | :--- |
-| $\mathbf{w} _ i = (u _ i, v _ i)^\top$ | `(u_wind, v_wind)` | m s⁻¹ | Period-averaged true horizontal Earth-frame wind velocity vector (flow *toward* direction: $u$ Eastward, $v$ Northward) at ASV $i$. |
-| $\bar{\mathbf{w}} _ k = (\bar{u} _ k, \bar{v} _ k)^\top$ | `(mean_wind_u, mean_wind_v)` | m s⁻¹ | Spatial vector mean wind across all valid ASVs in period $k$. |
-| $\mathbf{w} _ {\text{ext},k}$ | `(u_wind_ext, v_wind_ext)` | m s⁻¹ | Optional external (e.g., satellite/reanalysis) uniform horizontal wind vector for period $k$. |
-| $\mathbf{w} _ {e,\text{local}}$ | `(w_loc_u, w_loc_v)` | m s⁻¹ | Local midpoint wind vector $\frac{1}{2}(\mathbf{w} _ {e _ 0} + \mathbf{w} _ {e _ 1})$ on hull edge $e$. |
-| $\mathbf{w} _ e$ | `(edge_wind_u, edge_wind_v)` | m s⁻¹ | Effective horizontal wind vector used on hull edge $e$ (selected by `WindMode`). |
-| $s _ {\text{asv},i,k}$ | `asv_drift_speed_m_s` | m s⁻¹ | Frame-invariant scalar horizontal ground/drift speed of ASV $i$ between adjacent periods $k - 1$ and $k$ (with per-period maximum `max_asv_drift_speed_m_s`). |
-| $\mathbf{w} _ {\text{asv},e}$ | — *(deferred)* | m s⁻¹ | Theoretical horizontal drift velocity vector of hull edge $e$ in a shared ENU frame for moving-boundary Reynolds subtraction (Section 7.2). |
-| $s _ i(t),\thinspace \bar{s} _ {i,k}$ | `s_w`, `s_bar` | m s⁻¹ | Instantaneous scalar wind speed (Section 4.3) and its time-weighted period average on ASV $i$. |
-| $s _ {\text{poly},k}$ | `mean_wind_speed_m_s` | m s⁻¹ | Magnitude of the polygon-mean wind vector $\lVert \bar{\mathbf{w}} _ k \rVert _ 2$ in period $k$. |
-| $\theta _ {w,k},\thinspace \Delta \theta _ {w,k}$ | `theta_curr`, `wind_dir_delta_deg` | rad (table: deg) | Wind flow heading angle $\mathrm{atan2}(\bar{v} _ k, \bar{u} _ k) \in (-\pi, \pi]$ (CCW from East) and wrap-safe inter-period shift (Section 6.3). |
-| $\beta _ w$ | `beta_deg` | deg (math: rad) | Acute misalignment angle in `[0°, 90°]` between the active transport wind vector and the extrapolated diamond chord axis (Section 5.6). |
-| $r _ {\text{const},i,k}$ | `wind_constancy` | 1 | Intra-period wind vector constancy (Section 4.3; 1 = steady direction, 0 = complete turning cancellation). |
-| $D _ w$ | `wind_divergence_m2_s` | m² s⁻¹ | Raw discrete horizontal wind divergence around the hull using local per-ASV edge winds $\mathbf{w} _ {e,\text{local}}$. |
-| $c _ {i,1},\thinspace c _ {i,2}$ | `co2_1`, `co2_2` | ppm | Period-averaged dry-air CO₂ mole fractions (μmol mol⁻¹) from sensors 1 and 2 on ASV $i$. |
-| $c _ i$ | `co2_ppm` | ppm | Reconciled dry-air CO₂ mole fraction for ASV $i$. |
-| $\delta c _ i$ | `co2_sensor_diff_ppm` | ppm | Absolute dual-sensor discrepancy $\lvert c _ {i,1} - c _ {i,2} \rvert$ on ASV $i$. |
-| $\bar{c} _ e$ | `edge_co2_ppm` | ppm | Mean dry-air CO₂ mole fraction along hull edge $e$. |
-| $c _ {\text{ref}}$ | `co2_ref_ppm` | ppm | Reference hull-mean background CO₂ mole fraction subtracted before edge flux multiplication. |
-| $\bar{c} _ {\text{box},k}$ | `box_mean_co2_ppm` | ppm | Spatial mean CO₂ mole fraction across all valid ASVs in period $k$. |
-
-### 2.4 Atmospheric Thermodynamics & Flux Outputs
-
-| Symbol | Code Identifier | Units | Value / Definition |
-| :--- | :--- | :--- | :--- |
-| $R _ {\text{gas}}$ | `UNIVERSAL_GAS_CONSTANT` | J mol⁻¹ K⁻¹ | 8.314462618 (CODATA 2018/2022 exact SI value). |
-| $M _ {\text{CO} _ 2}$ | `MOLAR_MASS_CO2_KG` | kg mol⁻¹ | 0.0440095 (IUPAC/NIST molar mass of CO₂). |
-| $M _ {\text{air}}$ | `MOLAR_MASS_DRY_AIR_KG` | kg mol⁻¹ | 0.0289644 (U.S. Standard Atmosphere 1976 dry air). |
-| $R _ d$ | `DRY_AIR_GAS_CONSTANT` | J kg⁻¹ K⁻¹ | $R _ {\text{gas}} / M _ {\text{air}} \approx 287.05796$. |
-| $g _ 0$ | `STANDARD_GRAVITY` | m s⁻² | 9.80665 (exact standard gravity). |
-| $H _ {\text{MBL}}$ | `mblh_m` | m | Marine Boundary Layer Height for period $k$ (required positive input). |
-| $T _ {\text{air}}$ | `t_air_k` | K | Near-surface air temperature (optional; default 293.15 K = 20 °C). |
-| $P _ {\text{atm}}$ | `p_atm_pa` | Pa | Surface barometric pressure (optional; default 101,325.0 Pa). |
-| $H _ {\text{scale}}$ | `scale_height_m` | m | Hydrostatic isothermal dry-air scale height $R _ d T _ {\text{air}} / g _ 0$. |
-| $H _ {\text{eff}}$ | `effective_mblh_m` | m | Density-weighted effective MBL column height (Section 5.5). |
-| $V _ {\text{eff},k}$ | — | m³ | Density-weighted effective MBL control volume (Section 6.1). |
-| $\kappa _ {\text{CO} _ 2}$ | `co2_mass_per_ppm_kg_m3` | kg m⁻³ ppm⁻¹ | Surface mass concentration of CO₂ per 1 ppm dry-air mole fraction (Section 5.5). |
-| $\gamma _ {\text{unit}}$ | `KG_PER_S_TO_T_PER_HR` | (tCO₂ hr⁻¹)/(kg s⁻¹) | 3600 / 1000 = 3.6 (exact). |
-| $\Phi _ {\text{edge},e}$ | `edge_outward_flux_tco2_hr` | tCO₂ hr⁻¹ | Outward lateral CO₂ mass flux across edge $e$ (positive = leaving polygon). |
-| $\Phi _ {\text{lat}}$ | `lateral_cdrr_tco2_hr` | tCO₂ hr⁻¹ | Net Carbon Dioxide Removal Rate estimated from horizontal (lateral) perimeter flux alone, before adding column storage (positive = net ocean uptake/removal). |
-| $\Phi _ {\text{stor}}$ | `storage_flux_tco2_hr` | tCO₂ hr⁻¹ | Eulerian column storage contribution to surface CDRR. |
-| $\Phi _ {\text{net}}$ | `storage_adjusted_cdrr_tco2_hr` | tCO₂ hr⁻¹ | Storage-adjusted surface CDRR (Section 6.1). |
-| $\psi _ {\text{lat}},\thinspace \psi _ {\text{net}}$ | `lateral_cdrr_tco2_km2_hr`, `storage_adjusted_cdrr_tco2_km2_hr` | tCO₂ km⁻² hr⁻¹ | Areal removal flux densities (removal rate per unit enclosed ocean surface area, i.e., $\Phi$ divided by $A _ {\text{hull}}$ in km²). |
-
-### 2.5 Configuration & Quality-Assurance Threshold Constants (`ACPFConfig`)
-
-| Symbol | Code Identifier | Units | Default / Definition |
-| :--- | :--- | :--- | :--- |
-| $\epsilon _ w$ | `MIN_WIND_SPEED_EPS` | m s⁻¹ | 10⁻⁹ m s⁻¹ zero-wind guard for constancy and heading denominators. |
-| $A _ {\min}$ | `min_hull_area_m2` | m² | 10⁶ m² (1 km²) minimum enclosing hull area to reject degenerate hulls. |
-| $Q _ {\text{iso,min}}$ | `min_hull_compactness` | 1 | 0.05 minimum Polsby-Popper compactness to reject nearly collinear slivers. |
-| $\delta _ {\text{CO} _ 2,\max}$ | `max_co2_sensor_diff_ppm` | ppm | 2.0 ppm dual-sensor discrepancy warning threshold. |
-| $r _ {\text{const,min}}$ | `min_wind_constancy` | 1 | 0.80 minimum intra-period wind vector constancy before flagging unstable wind. |
-| $\Delta \theta _ {w,\max}$ | `max_wind_dir_change_deg` | deg (math: rad) | 30.0° maximum inter-period wind direction shift before flagging unstable wind. |
-| $\eta _ {w,\max}$ | `max_wind_speed_rel_change` | 1 | 0.35 (35%) maximum relative inter-period wind speed change. |
-| $\eta _ {H,\max}$ | `max_mblh_rel_change` | 1 | 0.25 (25%) maximum relative inter-period MBLH change. |
-| $\xi _ {\text{diam}}$ | `diamond_offset_ratio` | 1 | 0.5 perpendicular midpoint-to-pseudo-ASV offset ratio in `(0, 0.5]` relative to $d _ {12}$ (`DEFAULT_DIAMOND_OFFSET_RATIO`). |
-| $\beta _ {w,\max}$ | `max_extrapolated_wind_angle_deg` | deg | 45.0° maximum acute wind-to-chord misalignment angle in `(0°, 90°]` for diamond extrapolation (`DEFAULT_MAX_EXTRAPOLATED_WIND_ANGLE_DEG`). |
-| — | `PSEUDO_ASV_PREFIX` | — | `"*"` reserved prefix identifying extrapolated pseudo-ASV names (`"*{id_1}-{id_2}"`). |
-
-### 2.6 Platform Kinematics & Boundary-Layer Reference Symbols (Sections 1 & 7)
-
-| Symbol | Units | Definition |
-| :--- | :--- | :--- |
-| $\mathbf{v} _ {\text{hull}} = (v _ {\text{surge}}, v _ {\text{sway}}, v _ {\text{heave}})^\top$ | m s⁻¹ | Instantaneous 3D translational velocity of the ASV hull center of motion (surge, sway/leeway, heave). |
-| $\alpha _ {\text{roll}},\thinspace \alpha _ {\text{pitch}},\thinspace \alpha _ {\text{yaw}}$ | rad | Monohull sailboat 3D attitude Euler angles: roll/heel, pitch/trim, and yaw/heading. |
-| $\omega _ {\text{hull}}$ | rad s⁻¹ | Body-frame 3D angular velocity vector of the ASV hull measured by onboard AHRS/IMU. |
-| $\mathbf{r} _ {\text{mast}}$ | m | Body-frame lever-arm vector from hull center of rotation to masthead anemometer. |
-| $\mathbf{R} _ {\text{body}\to\text{enu}}$ | 1 | 3×3 attitude rotation matrix mapping tilted ASV body vectors to local Earth horizontal/vertical ENU axes. |
-| $\mathbf{w} _ {\text{app}}$ | m s⁻¹ | Raw apparent wind velocity vector measured in the moving, tilted masthead sensor frame. |
-| $z _ {\text{anem}},\thinspace z _ {\text{int}}$ | m | Heights of the ASV anemometer and CO₂ gas intake above mean sea level (roughly 0.5–1.5 m on micro-ASVs). |
-| $z _ 0,\thinspace u _ \ast,\thinspace w _ \ast,\thinspace \kappa _ {\text{vk}}$ | m, m s⁻¹, m s⁻¹, 1 | Sea-surface aerodynamic roughness length, friction velocity, convective Deardorff velocity scale, and von Kármán constant (≈ 0.40). |
-| $\beta _ {\text{ek}}$ | rad (or deg) | Ekman wind directional turning angle between surface anemometer height $z _ {\text{anem}}$ and bulk MBL transport. |
-| $c _ {\text{free}},\thinspace w _ {\text{ent}}$ | ppm, m s⁻¹ | Free-tropospheric CO₂ mole fraction above $H _ {\text{MBL}}$ and top-of-MBL entrainment velocity. |
-| $c _ {p,d},\thinspace \Gamma _ d$ | J kg⁻¹ K⁻¹, K m⁻¹ | Isobaric specific heat of dry air (≈ 1004.67) and dry-adiabatic lapse rate (Section 7.2). |
-| $e _ v$ | Pa | Partial pressure of atmospheric water vapor. |
-| $K _ h,\thinspace \mathrm{Pe}$ | m² s⁻¹, 1 | Horizontal turbulent eddy diffusivity and advective Péclet number (Section 7.2). |
+The unified, collision-free glossary of all mathematical symbols, units, code identifiers, and physical constants has moved to [symbols.md](symbols.md).
 
 ---
 
