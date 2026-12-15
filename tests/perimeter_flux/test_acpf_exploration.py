@@ -350,7 +350,7 @@ class TestSummaryTablesAndNotebookIntegrity:
         assert get_hour_idx() == max_hour_idx - 1
 
         # Panel 2 display output places '<' and '>' to the right of hour_slider
-        panel2_html = next(
+        panel2_html: str | None = next(
             (
                 out.text
                 for out in outputs

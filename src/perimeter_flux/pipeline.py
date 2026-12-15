@@ -1,3 +1,4 @@
+# noinspection GrazieStyle
 """Stage 3: Multi-period ACPF orchestration, column storage term, QA classification, and window summaries.
 
 Mirrors Section 6 of ``doc/acpf_math.md``:
