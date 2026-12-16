@@ -1,4 +1,3 @@
-<!--suppress ALL -->
 # Atmospheric CO₂ Perimeter Flux (ACPF) Mathematical Specification
 
 This document is the persistent mathematical reference for the EddyP1 Atmospheric CO₂ Perimeter Flux (ACPF) analysis pipeline. All symbols are globally unique across sections (zero symbol collisions) and are cataloged in [symbols.md](symbols.md). Each implementation module mirrors the relevant equations and glossary entries inline next to its algorithm stage.
@@ -12,29 +11,33 @@ This document is the persistent mathematical reference for the EddyP1 Atmospheri
 
 ### 1.1 Science Methods & Physical Foundations
 
-ACPF quantifies ocean carbon uptake from the atmosphere above an intervention zone rather than attempting to track dissolved carbon throughout a swirling, three-dimensional ocean volume. Four mathematical properties underpin the computation:
+ACPF quantifies ocean carbon uptake from the atmosphere above an intervention zone rather than attempting to track dissolved carbon throughout a swirling, three-dimensional ocean volume. Four mathematical properties underpin the computation.
 
-1. **Atmospheric control-volume mass balance & Divergence Theorem**:
-   Consider an atmospheric box extending horizontally over the sea-surface polygon $\Omega$ (area $A _ {\text{hull}}$, boundary $\partial \Omega$) and vertically from the ocean surface (`z = 0`) to the capping inversion at the Marine Boundary Layer Height $(z = H _ {\text{MBL}})$. When vertical exchange across the capping inversion is negligible and dry-air CO₂ mole fraction $c$ and horizontal wind $\mathbf{w}$ are vertically uniform across the well-mixed layer, integrating three-dimensional mass conservation over $[0,\thinspace H _ {\text{MBL}}]$ and applying Green's / Gauss's Divergence Theorem reduces the net surface Carbon Dioxide Removal Rate (CDRR, $\Phi _ {\text{net}}$, positive into the ocean) to a 1D closed perimeter line integral plus an Eulerian column storage rate:
+#### 1. Atmospheric control-volume mass balance & Divergence Theorem
+
+Consider an atmospheric box extending horizontally over the sea-surface polygon $\Omega$ (area $A _ {\text{hull}}$, boundary $\partial \Omega$) and vertically from the ocean surface (`z = 0`) to the capping inversion at the Marine Boundary Layer Height $(z = H _ {\text{MBL}})$. When vertical exchange across the capping inversion is negligible and dry-air CO₂ mole fraction $c$ and horizontal wind $\mathbf{w}$ are vertically uniform across the well-mixed layer, integrating three-dimensional mass conservation over $[0,\thinspace H _ {\text{MBL}}]$ and applying Green's / Gauss's Divergence Theorem reduces the net surface Carbon Dioxide Removal Rate (CDRR, $\Phi _ {\text{net}}$, positive into the ocean) to a 1D closed perimeter line integral plus an Eulerian column storage rate:
 
 $$
 \Phi _ {\text{net}} = -\gamma _ {\text{unit}}\thinspace \kappa _ {\text{CO} _ 2}\thinspace H _ {\text{eff}} \oint _ {\partial \Omega} (c - c _ {\text{ref}})(\mathbf{w} \cdot \hat{\mathbf{n}})\thinspace dl - \gamma _ {\text{unit}}\thinspace \kappa _ {\text{CO} _ 2}\thinspace A _ {\text{hull}}\thinspace H _ {\text{eff}}\thinspace \frac{d\bar{c} _ {\text{box}}}{dt}
 $$
 
-   When ocean fertilization lowers seawater CO₂ partial pressure below atmospheric levels, air exiting downwind edges $(\mathbf{w} \cdot \hat{\mathbf{n}} > 0)$ has lower CO₂ than air entering upwind edges $(\mathbf{w} \cdot \hat{\mathbf{n}} < 0)$, making the outward line integral negative and $\Phi _ {\text{net}} > 0$.
+When ocean fertilization lowers seawater CO₂ partial pressure below atmospheric levels, air exiting downwind edges $(\mathbf{w} \cdot \hat{\mathbf{n}} > 0)$ has lower CO₂ than air entering upwind edges $(\mathbf{w} \cdot \hat{\mathbf{n}} < 0)$, making the outward line integral negative and $\Phi _ {\text{net}} > 0$.
 
-2. **Exact planar polygon closure & midpoint-trapezoidal exactness for linear gradients**:
-   Discretizing $\partial \Omega$ as a counterclockwise (CCW) convex polygon of straight edges $e \in \lbrace 0, \dots, N _ {\text{hull}} - 1 \rbrace$ with edge lengths $L _ e$, outward unit normals $\hat{\mathbf{n}} _ e$, and edge-midpoint concentration $\bar{c} _ e = (c _ {e _ 0} + c _ {e _ 1}) / 2$ satisfies exact vector closure $\sum _ e L _ e \hat{\mathbf{n}} _ e = \mathbf{0}$. Moreover, for *any* plane-linear spatial concentration field $c(\mathbf{p}) = c _ 0 + \mathbf{g} \cdot \mathbf{p}$ (constant horizontal gradient $\mathbf{g} = \nabla c$) and spatially uniform wind $\bar{\mathbf{w}} _ k$, the edge midpoint equals the exact line average along straight segment $e$, yielding **zero spatial discretization error** on any convex polygon:
+#### 2. Exact planar polygon closure & midpoint-trapezoidal exactness for linear gradients
+
+Discretizing $\partial \Omega$ as a counterclockwise (CCW) convex polygon of straight edges $e \in \lbrace 0, \dots, N _ {\text{hull}} - 1 \rbrace$ with edge lengths $L _ e$, outward unit normals $\hat{\mathbf{n}} _ e$, and edge-midpoint concentration $\bar{c} _ e = (c _ {e _ 0} + c _ {e _ 1}) / 2$ satisfies exact vector closure $\sum _ e L _ e \hat{\mathbf{n}} _ e = \mathbf{0}$. Moreover, for *any* plane-linear spatial concentration field $c(\mathbf{p}) = c _ 0 + \mathbf{g} \cdot \mathbf{p}$ (constant horizontal gradient $\mathbf{g} = \nabla c$) and spatially uniform wind $\bar{\mathbf{w}} _ k$, the edge midpoint equals the exact line average along straight segment $e$, yielding **zero spatial discretization error** on any convex polygon:
 
 $$
 \sum _ {e=0}^{N _ {\text{hull}}-1} (\bar{c} _ e - c _ {\text{ref}})(\bar{\mathbf{w}} _ k \cdot \hat{\mathbf{n}} _ e)\thinspace L _ e = (\mathbf{g} \cdot \bar{\mathbf{w}} _ k)\thinspace A _ {\text{hull}}
 $$
 
-3. **Implicit dry-air mass conservation via `co2_ref_ppm` background subtraction**:
-   Ambient marine air contains ~420 ppm background CO₂, whereas cross-eddy drawdown signals are sub-ppm (~0.05–0.2 ppm). Without enforcing dry-air mass continuity, a 1% artificial horizontal wind divergence across a 200 km array would multiply 420 ppm into a ~4.2 ppm (~36,500 tCO₂ hr⁻¹) phantom flux. Using divergence-free polygon-mean or external wind $(\sum _ e (\mathbf{w} _ e \cdot \hat{\mathbf{n}} _ e) L _ e = 0)$ and subtracting $c _ {\text{ref}}$ before summing edge fluxes eliminates floating-point cancellation under uniform wind and cancels the $c _ {\text{ref}} D _ w$ dry-air mass-imbalance term under local per-ASV wind.
+#### 3. Implicit dry-air mass conservation via `co2_ref_ppm` background subtraction
 
-4. **Singularity-free 3D geodesy & unified time-weighted interval integration**:
-   Interpolating asynchronous vessel positions in 3D Earth-Centered Earth-Fixed (ECEF) Cartesian space and projecting each period onto a centroid-centered local East-North-Up (ENU) tangent plane avoids ±180° International Date Line wraps and polar singularities. Integrating piecewise splines over each window $[t _ k,\thinspace t _ k + \Delta t)$ simultaneously time-weight-averages dense bursts (removing clustered-sample bias and high-frequency yaw/wave oscillations) and bridges irregular sample intervals while reproducing constant and linear ramps exactly.
+Ambient marine air contains ~420 ppm background CO₂, whereas cross-eddy drawdown signals are sub-ppm (~0.05–0.2 ppm). Without enforcing dry-air mass continuity, a 1% artificial horizontal wind divergence across a 200 km array would multiply 420 ppm into a ~4.2 ppm (~36,500 tCO₂ hr⁻¹) phantom flux. Using divergence-free polygon-mean or external wind $(\sum _ e (\mathbf{w} _ e \cdot \hat{\mathbf{n}} _ e) L _ e = 0)$ and subtracting $c _ {\text{ref}}$ before summing edge fluxes eliminates floating-point cancellation under uniform wind and cancels the $c _ {\text{ref}} D _ w$ dry-air mass-imbalance term under local per-ASV wind.
+
+#### 4. Singularity-free 3D geodesy & unified time-weighted interval integration
+
+Interpolating asynchronous vessel positions in 3D Earth-Centered Earth-Fixed (ECEF) Cartesian space and projecting each period onto a centroid-centered local East-North-Up (ENU) tangent plane avoids ±180° International Date Line wraps and polar singularities. Integrating piecewise splines over each window $[t _ k,\thinspace t _ k + \Delta t)$ simultaneously time-weight-averages dense bursts (removing clustered-sample bias and high-frequency yaw/wave oscillations) and bridges irregular sample intervals while reproducing constant and linear ramps exactly.
 
 ---
 
@@ -170,20 +173,31 @@ We take the horizontal components $\mathbf{p} _ i = (x _ i, y _ i)^\top$ in mete
 
 ### 4.1 Pluggable Time-Weighted Interval Integral
 
-ASVs transmit asynchronously and at irregular intervals. For each ASV $i$ and each scalar channel $q(t) \in \lbrace X(t), Y(t), Z(t), u(t), v(t), s(t), c _ 1(t), c _ 2(t) \rbrace$ (after dropping non-finite samples and sorting by ascending timestamp $t$, shifting the internal spline time origin to $t _ {\text{obs},0}$ for numerical conditioning):
+ASVs transmit asynchronously and at irregular intervals. For each ASV $i$ and each scalar channel $q(t) \in \lbrace X(t), Y(t), Z(t), u(t), v(t), s(t), c _ 1(t), c _ 2(t) \rbrace$ (after dropping non-finite samples and sorting by ascending timestamp $t$, shifting the internal spline time origin to $t _ {\text{obs},0}$ for numerical conditioning), processing proceeds in four steps.
 
-1. **Duplicate timestamps**: Any exact duplicate timestamps for the same ASV channel are averaged before fitting the interpolant.
-2. **Pluggable interpolant $\hat{q}(t)$** selected by `InterpolationMethod`:
-   - `LINEAR` (default): piecewise-linear spline via `scipy.interpolate.make_interp_spline(t_obs, q_obs, k=1)`.
-   - `PCHIP`: shape-preserving monotonicity-guaranteed cubic Hermite spline via `scipy.interpolate.PchipInterpolator(t_obs, q_obs, extrapolate=False)` (strictly zero overshoot).
-   - `AKIMA`: outlier-resistant $C^1$ local cubic spline via `scipy.interpolate.Akima1DInterpolator(t_obs, q_obs, extrapolate=False)` (requires $\ge 5$ samples; falls back to `PCHIP` for 3–4 samples or `LINEAR` for 2 samples).
-3. **Time-weighted period average** over period $k = [t _ k,\thinspace t _ k + \Delta t)$:
+#### 1. Duplicate timestamps
+
+Any exact duplicate timestamps for the same ASV channel are averaged before fitting the interpolant.
+
+#### 2. Pluggable interpolant $\hat{q}(t)$
+
+Select the interpolant via `InterpolationMethod`:
+
+- `LINEAR` (default): piecewise-linear spline via `scipy.interpolate.make_interp_spline(t_obs, q_obs, k=1)`.
+- `PCHIP`: shape-preserving monotonicity-guaranteed cubic Hermite spline via `scipy.interpolate.PchipInterpolator(t_obs, q_obs, extrapolate=False)` (strictly zero overshoot).
+- `AKIMA`: outlier-resistant $C^1$ local cubic spline via `scipy.interpolate.Akima1DInterpolator(t_obs, q_obs, extrapolate=False)` (requires ≥ 5 samples; falls back to `PCHIP` for 3–4 samples or `LINEAR` for 2 samples).
+
+#### 3. Time-weighted period average
+
+Compute the period average over period $k = [t _ k,\thinspace t _ k + \Delta t)$:
 
 $$
 \bar{q} _ {i,k} = \frac{1}{\Delta t} \int _ {t _ k}^{t _ k + \Delta t} \hat{q} _ i(t)\thinspace dt
 $$
 
-4. **Sea-level ellipsoid re-projection of averaged positions**: Converting $(\bar{X} _ {i,k}, \bar{Y} _ {i,k}, \bar{Z} _ {i,k})$ via Section 3.2 gives period-averaged geodetic $(\bar{\phi} _ {i,k}, \bar{\lambda} _ {i,k})$, which are re-projected via Section 3.1 onto the sea-level WGS 84 surface $\mathbf{X} _ {\text{sea},i,k}$ so downstream ECEF coordinates lie strictly at zero ellipsoidal height.
+#### 4. Sea-level ellipsoid re-projection of averaged positions
+
+Converting $(\bar{X} _ {i,k}, \bar{Y} _ {i,k}, \bar{Z} _ {i,k})$ via Section 3.2 gives period-averaged geodetic $(\bar{\phi} _ {i,k}, \bar{\lambda} _ {i,k})$, which are re-projected via Section 3.1 onto the sea-level WGS 84 surface $\mathbf{X} _ {\text{sea},i,k}$ so downstream ECEF coordinates lie strictly at zero ellipsoidal height.
 
 This unified integral simultaneously:
 
@@ -330,33 +344,43 @@ $$
 
 ### 5.5 Hydrostatic Column Density Scaling & Flux Conversion
 
-1. **Surface CO₂ mass concentration per 1 ppm dry-air mole fraction** (ideal gas law):
+#### 1. Surface CO₂ mass concentration per 1 ppm dry-air mole fraction
+
+From the ideal gas law:
 
 $$
 \kappa _ {\text{CO} _ 2} = 10^{-6} \cdot \frac{P _ {\text{atm}}\thinspace M _ {\text{CO} _ 2}}{R _ {\text{gas}}\thinspace T _ {\text{air}}} \qquad [\text{kg}\thinspace \text{m}^{-3}\thinspace \text{ppm}^{-1}]
 $$
 
-2. **Hydrostatic barometric effective column height** across $H _ {\text{MBL}}$ (assuming a vertically well-mixed dry-air mole fraction $c$ through the MBL and isothermal hydrostatic exponential density decay with scale height $H _ {\text{scale}}$):
+#### 2. Hydrostatic barometric effective column height
+
+Across $H _ {\text{MBL}}$ (assuming a vertically well-mixed dry-air mole fraction $c$ through the MBL and isothermal hydrostatic exponential density decay with scale height $H _ {\text{scale}}$):
 
 $$
 H _ {\text{scale}} = \frac{R _ d\thinspace T _ {\text{air}}}{g _ 0}, \qquad H _ {\text{eff}} = \int _ 0^{H _ {\text{MBL}}} e^{-z / H _ {\text{scale}}}\thinspace dz = H _ {\text{scale}}\left(1 - \exp\negthinspace\left(-\frac{H _ {\text{MBL}}}{H _ {\text{scale}}}\right)\right)
 $$
 
-   Note: At 293.15 K and 1000 m MBLH, scale height is ≈ 8581 m and effective height is ≈ 943.9 m, correcting the ≈ 5.6% constant-density overestimate (the residual ≈ 1.7% adiabatic lapse-rate adjustment is detailed in Section 7.2).
+Note: At 293.15 K and 1000 m MBLH, scale height is ≈ 8581 m and effective height is ≈ 943.9 m, correcting the ≈ 5.6% constant-density overestimate (the residual ≈ 1.7% adiabatic lapse-rate adjustment is detailed in Section 7.2).
 
-3. **Per-edge outward CO₂ mass flux** (in tCO₂ hr⁻¹, positive = leaving polygon):
+#### 3. Per-edge outward CO₂ mass flux
+
+In tCO₂ hr⁻¹ (positive = leaving polygon):
 
 $$
 \Phi _ {\text{edge},e} = \gamma _ {\text{unit}} \cdot \kappa _ {\text{CO} _ 2} \cdot H _ {\text{eff}} \cdot (\bar{c} _ e - c _ {\text{ref}}) \cdot (\mathbf{w} _ e \cdot \hat{\mathbf{n}} _ e) \cdot L _ e
 $$
 
-4. **Net lateral Carbon Dioxide Removal Rate (CDRR)** (in tCO₂ hr⁻¹, **positive = net ocean removal/uptake**)—the net removal rate estimated solely from horizontal (lateral) flow across the perimeter walls, before adding the Stage 3 column storage correction $\Phi _ {\text{stor}}$:
+#### 4. Net lateral Carbon Dioxide Removal Rate (CDRR)
+
+In tCO₂ hr⁻¹ (**positive = net ocean removal/uptake**)—the net removal rate estimated solely from horizontal (lateral) flow across the perimeter walls, before adding the Stage 3 column storage correction $\Phi _ {\text{stor}}$:
 
 $$
 \Phi _ {\text{lat}} = -\sum _ {e=0}^{N _ {\text{hull}}-1} \Phi _ {\text{edge},e}
 $$
 
-5. **Areal removal flux density** (in tCO₂ km⁻² hr⁻¹)—the removal rate per unit of enclosed ocean surface area (normalizing $\Phi _ {\text{lat}}$ by $A _ {\text{hull}}$ in km²):
+#### 5. Areal removal flux density
+
+In tCO₂ km⁻² hr⁻¹—the removal rate per unit of enclosed ocean surface area (normalizing $\Phi _ {\text{lat}}$ by $A _ {\text{hull}}$ in km²):
 
 $$
 \psi _ {\text{lat}} = \frac{\Phi _ {\text{lat}}}{A _ {\text{hull}} \times 10^{-6}}
@@ -397,7 +421,7 @@ $$
   - **Why symmetric diamond with $\xi _ {\text{diam}} = 0.5$**: Reuses the exact Stage 2 CCW edge loop and Stage 3 storage pipeline with only 2 pseudo-vertices, models a linear cross-wind chord taper (peak transit $d _ {12}$ at the center tapering to zero at the wingtips), maximizes Polsby-Popper compactness at $Q _ {\text{iso}} = \pi / 4$, and preserves `PER_ASV == UNIFORM_MEAN` for `n_asvs_total = 2`.
   - **Discarded — Unconditional (no QA filter) diamond (no $\beta _ w$ gate)**: Outputs near-zero flux when wind blows nearly perpendicular to the 2-ASV chord, biasing multi-hour window averages toward zero.
   - **Discarded — Inscribed hexagon/octagon (4–6 pseudo-ASVs)**: Because Section 1.1 midpoint-trapezoidal integration is exact for plane-linear fields on any convex polygon, extra linearly interpolated vertices yield identical $\psi _ {\text{lat}}$ and only rescale $\Phi _ {\text{lat}}$ by a constant area ratio while cluttering visualizations.
-  - **Discarded — 4-corner rectangular box**: Places real ASVs at edge midpoints rather than vertices and assumes full-diameter drawdown $\Delta c$ uniformly out to the lateral corners, overestimating flank uptake by $2\times$ relative to a tapering diamond of equal width.
+  - **Discarded — 4-corner rectangular box**: Places real ASVs at edge midpoints rather than vertices and assumes full-diameter drawdown $\Delta c$ uniformly out to the lateral corners, overestimating flank uptake by 2× relative to a tapering diamond of equal width.
 
 ---
 

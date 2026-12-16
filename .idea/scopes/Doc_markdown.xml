@@ -1,0 +1,3 @@
+<component name="DependencyValidationManager">
+  <scope name="Doc-markdown" pattern="file[eddyp1]:doc//*.md" />
+</component>

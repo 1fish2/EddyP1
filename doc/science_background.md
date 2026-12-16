@@ -1,4 +1,3 @@
-<!--suppress ALL -->
 # Scientific, Oceanographic, and Mathematical Background
 
 This guide introduces the oceanographic, atmospheric, geometric, and numerical concepts used across the EddyP1 Atmospheric CO₂ Perimeter Flux (ACPF) documentation—[measurement.md](measurement.md), [acpf_math.md](acpf_math.md), and [symbols.md](symbols.md)—for a general science and engineering audience.

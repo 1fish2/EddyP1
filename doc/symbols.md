@@ -1,4 +1,3 @@
-<!--suppress ALL -->
 # ACPF Unified Mathematical Symbol & Constant Glossary
 
 This document is the canonical, collision-free glossary of mathematical symbols, physical constants, and configuration parameters shared across [acpf_math.md](acpf_math.md), [measurement.md](measurement.md), and [science_background.md](science_background.md).

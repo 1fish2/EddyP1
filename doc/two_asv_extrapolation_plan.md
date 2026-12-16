@@ -1,4 +1,3 @@
-<!--suppress ALL -->
 # Implementation Plan: `ErrorBar.TWO_ASV_EXTRAPOLATED` Diamond Extrapolation
 
 ## Goal Description
