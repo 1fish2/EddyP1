@@ -47,10 +47,15 @@ _OPERATOR_NAME_RE = re.compile(r"\\operatorname(?![A-Za-z])")
 _TEXT_CMD_RE = re.compile(r"\\(" + "|".join(_TEXT_COMMANDS) + r")(?![A-Za-z])\s*\{")
 _SAFE_INLINE_MACROS_RE = re.compile(
     r"\\(?:thinspace|negthinspace|sim|approx|pm|mp|times|cdot|circ|degree|textdegree"
-    r"|le|leq|ge|geq|ll|gg|ne|neq|equiv|lesssim|gtrsim|to|rightarrow|leftrightarrow)\b"
+    r"|le|leq|ge|geq|ll|gg|ne|neq|equiv|lesssim|gtrsim|to|rightarrow|leftrightarrow)(?![A-Za-z])"
 )
-_SAFE_MATHRM_RE = re.compile(r"\\mathrm\{\s*(?:[MGt]?CO)\s*\}")
-_MICRO_PREFIX_RE = re.compile(r"\\mu(?=\s*\\text\{)")
+_SAFE_MATHRM_RE = re.compile(
+    r"\\mathrm\{\s*(?:[MGt]?CO(?:\s*_\s*2)?)\s*\}"
+    r"|\\mu\s*\\mathrm\{\s*(?:m|g|L|mol|atm|s|K)\s*\}"
+)
+_MICRO_PREFIX_RE = re.compile(
+    r"\\mu(?=\s*\\(?:" + "|".join(_TEXT_COMMANDS) + r")(?![A-Za-z])\s*\{)"
+)
 _CURRENCY_RE = re.compile(r"^\$\d+(?:[.,]\d+)?(?:\s|$|[.,;:)])")
 _ENV_VAR_RE = re.compile(r"^\$[A-Z_][A-Z0-9_]+(?:\b|$)")
 
@@ -148,9 +153,12 @@ def _leading_spaces(line: str) -> int:
 def _iter_command_brace_args(
     text: str, pattern: re.Pattern[str]
 ) -> list[tuple[int, int, str]]:
-    """Return (arg_start, arg_end, arg_body) for balanced {...} macro arguments."""
+    """Return non-overlapping (arg_start, arg_end, arg_body) for balanced {...} macro arguments."""
     results: list[tuple[int, int, str]] = []
+    last_end = 0
     for match in pattern.finditer(text):
+        if match.start() < last_end:
+            continue
         depth = 1
         arg_start = match.end()
         pos = arg_start
@@ -161,6 +169,7 @@ def _iter_command_brace_args(
                 depth -= 1
                 if depth == 0:
                     results.append((arg_start, pos, text[arg_start:pos]))
+                    last_end = pos + 1
                     break
             pos += 1
     return results
@@ -337,7 +346,8 @@ def _line_col_from_offset(
 
 def _is_unnecessary_math(body: str) -> bool:
     """Return True if an inline math expression only wraps plain numbers/units/CO2/ranges."""
-    stripped = body
+    # Strip \mu micro prefixes before stripping \text{...} so \mu\text{m}-style units are recognized.
+    stripped, n_micro = _MICRO_PREFIX_RE.subn("", body)
     # Strip balanced text-mode arguments iteratively (e.g., \text{CO}, \text{km}).
     while True:
         args = _iter_command_brace_args(stripped, _TEXT_CMD_RE)
@@ -353,11 +363,11 @@ def _is_unnecessary_math(body: str) -> bool:
         parts.append(stripped[last:])
         stripped = "".join(parts)
 
-    stripped = _SAFE_MATHRM_RE.sub("", stripped)
-    stripped = _MICRO_PREFIX_RE.sub("", stripped)
+    stripped, n_mathrm = _SAFE_MATHRM_RE.subn("", stripped)
     stripped = _SAFE_INLINE_MACROS_RE.sub("", stripped)
     stripped = stripped.replace("{,}", "")
-    return bool(re.fullmatch(r"[\s0-9.,+\-*/^_{}()<>=\[\]–—]+", stripped))
+    quantifier = "*" if (n_micro > 0 or n_mathrm > 0) else "+"
+    return bool(re.fullmatch(rf"[\s0-9.,+\-*/^_{{}}()<>=\[\]–—]{quantifier}", stripped))
 
 
 def _check_text_underscores(

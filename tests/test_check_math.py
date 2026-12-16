@@ -256,6 +256,10 @@ class TestBackslashPunctuationAndMacros:
         assert "underscore-in-text" in _rules("$\\text{z\\_enu}$\n")
         assert "underscore-in-text" in _rules("$\\text{z_enu}$\n")
         assert "underscore-in-text" in _rules("$\\textbf{a\\_b}$\n")
+        assert [i.rule for i in _issues("$x + \\text{a\\_b \\text{c\\_d}}$\n")] == [
+            "underscore-in-text",
+            "underscore-in-text",
+        ]
         assert _issues("$\\text{z-enu}$ and `z_enu`\n") == ()
 
     def test_percent_in_math(self):
@@ -286,6 +290,17 @@ class TestMathBudgetAndUnnecessaryMath:
             "Over a $200\\text{ km}$ eddy at $5\\text{–}10\\text{ m}\\thinspace \\text{s}^{-1}$.\n",
             "Longitude $\\pm 180^\\circ$ and error $< 0.02$%.\n",
             "Factor $2\\times$, samples $\\ge 5$, factor $10^{-6}$, temp $20^\\circ\\text{C}$.\n",
+            "Angles $10^\\circ\\text{–}25^\\circ$.\n",
+            "Angles $120^\\circ\\text{–}150^\\circ$.\n",
+            "Compact $\\pm20\\text{ hPa}$.\n",
+            "Compact $\\ge5$.\n",
+            "Compact $2\\times10^{-6}$.\n",
+            "Wavelength $4.26\\text{ }\\mu\\text{m}$.\n",
+            "Units $\\mu\\text{mol}\\thinspace \\text{mol}^{-1}$.\n",
+            "Units $\\mu\\text{m}$.\n",
+            "Units $\\mu\\mathrm{m}$.\n",
+            "Formula $\\mathrm{CO _ 2}$.\n",
+            "Nested text $10\\text{ a \\text{b} c}$.\n",
         ],
     )
     def test_unnecessary_math_span_detected(self, prose: str):
@@ -297,6 +312,8 @@ class TestMathBudgetAndUnnecessaryMath:
             "Partial pressure $p\\text{CO} _ 2$ and factor $\\kappa _ {\\text{CO} _ 2}$.\n",
             "Count $N _ {\\text{tot}} = 2$ and $\\mathrm{Pe} \\gg 1$ and $\\mathrm{RF} \\approx 10$.\n",
             "Eddy contrast $\\Delta\\text{SST} > 0$ and $\\Phi _ {\\text{net}} = 820\\text{ tCO} _ 2\\thinspace \\text{hr}^{-1}$.\n",
+            "Mean $\\mu = 0\\text{ m}$, $\\mu _ {\\text{eff}} = 1.0$, and $\\Delta p\\text{CO} _ 2 = -150\\text{ }\\mu\\text{atm}$.\n",
+            "Transpose $\\mathbf{x}^\\top$ and $\\left(x _ i\\right)$ and $\\cos^2(30^\\circ) = 0.75$.\n",
             "Plain CO₂, 200 km, 5–10 m s⁻¹, ±180°, < 0.02%, 2×, ≥ 5.\n",
         ],
     )
