@@ -104,17 +104,15 @@ def build_interpolator(
     # noinspection SpellCheckingInspection
     """Build a SciPy spline/piecewise-polynomial interpolant supporting ``.integrate(a, b)``.
 
-        - ``LINEAR``: ``make_interp_spline(t_sec, values, k=1)``
-        - ``PCHIP``: ``PchipInterpolator(t_sec, values, extrapolate=False)``
-        - ``AKIMA``: ``Akima1DInterpolator(t_sec, values, extrapolate=False)`` for >= 5
-          points, falling back to ``PchipInterpolator`` (3-4 points) or linear (2 points).
-        """
+    - ``LINEAR``: ``make_interp_spline(t_sec, values, k=1)``
+    - ``PCHIP``: ``PchipInterpolator(t_sec, values, extrapolate=False)``
+    - ``AKIMA``: ``Akima1DInterpolator(t_sec, values, extrapolate=False)`` for >= 5
+      points, falling back to ``PchipInterpolator`` (3-4 points) or linear (2 points).
+    """
     t = np.asarray(t_sec, dtype=np.float64)
     y = np.asarray(values, dtype=np.float64)
     if t.ndim != 1 or y.ndim != 1 or t.shape != y.shape:
-        raise ValueError(
-            f"t_sec and values must have the same 1D shape, got {t.shape} and {y.shape}."
-        )
+        raise ValueError(f"t_sec and values must have the same 1D shape, got {t.shape} and {y.shape}.")
     if t.size < 2:
         raise ValueError(f"Interpolation requires at least 2 points, got {t.size}.")
     if not (np.all(np.isfinite(t)) and np.all(np.isfinite(y))):
@@ -160,9 +158,7 @@ def interval_average_channel(
     v_raw = np.asarray(values, dtype=np.float64)
     p_starts = np.asarray(period_starts_sec, dtype=np.float64)
     if t_raw.ndim != 1 or v_raw.ndim != 1 or t_raw.shape != v_raw.shape:
-        raise ValueError(
-            f"t_obs_sec and values must have the same 1D shape, got {t_raw.shape} and {v_raw.shape}."
-        )
+        raise ValueError(f"t_obs_sec and values must have the same 1D shape, got {t_raw.shape} and {v_raw.shape}.")
     if p_starts.ndim != 1:
         raise ValueError(f"period_starts_sec must be 1D, got shape {p_starts.shape}.")
 
@@ -277,15 +273,9 @@ def resample_asv_telemetry(
         if np.count_nonzero(pos_finite) >= 2:
             raw_xyz = latlon_to_ecef(lat_raw[pos_finite], lon_raw[pos_finite])
             t_pos = t_obs_sec[pos_finite]
-            ecef_x = interval_average_channel(
-                t_pos, raw_xyz[:, 0], period_starts_sec, dt_sec, method, max_gap_sec
-            )
-            ecef_y = interval_average_channel(
-                t_pos, raw_xyz[:, 1], period_starts_sec, dt_sec, method, max_gap_sec
-            )
-            ecef_z = interval_average_channel(
-                t_pos, raw_xyz[:, 2], period_starts_sec, dt_sec, method, max_gap_sec
-            )
+            ecef_x = interval_average_channel(t_pos, raw_xyz[:, 0], period_starts_sec, dt_sec, method, max_gap_sec)
+            ecef_y = interval_average_channel(t_pos, raw_xyz[:, 1], period_starts_sec, dt_sec, method, max_gap_sec)
+            ecef_z = interval_average_channel(t_pos, raw_xyz[:, 2], period_starts_sec, dt_sec, method, max_gap_sec)
 
         pos_ok = np.isfinite(ecef_x) & np.isfinite(ecef_y) & np.isfinite(ecef_z)
         lat_bar = np.full(n_periods, np.nan, dtype=np.float64)

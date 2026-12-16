@@ -67,9 +67,7 @@ class TestIntervalAverageChannel:
     """Verify time-weighted interval averages, PCHIP properties, duplicates, and guards."""
 
     @pytest.mark.parametrize("method", list(InterpolationMethod))
-    def test_reproduces_constant_and_linear_ramp_on_irregular_timestamps(
-        self, method: InterpolationMethod
-    ):
+    def test_reproduces_constant_and_linear_ramp_on_irregular_timestamps(self, method: InterpolationMethod):
         # Irregular asynchronous timestamps spanning [0, 4 hr]
         t_obs = np.array([0.0, 310.0, 1450.0, 2900.0, 4120.0, 6800.0, 9500.0, 12100.0, 14400.0])
         period_starts = np.array([0.0, 3600.0, 7200.0, 10800.0])
@@ -77,17 +75,13 @@ class TestIntervalAverageChannel:
 
         # Constant signal
         const_vals = np.full_like(t_obs, 418.75)
-        avg_const = interval_average_channel(
-            t_obs, const_vals, period_starts, dt, method=method, max_gap_sec=3 * dt
-        )
+        avg_const = interval_average_channel(t_obs, const_vals, period_starts, dt, method=method, max_gap_sec=3 * dt)
         np.testing.assert_allclose(avg_const, 418.75, rtol=0.0, atol=1e-12)
 
         # Linear ramp q(t) = a + b*t -> exact period mean a + b*(t_k + dt/2)
         a, b = 410.0, -3.5e-4
         ramp_vals = a + b * t_obs
-        avg_ramp = interval_average_channel(
-            t_obs, ramp_vals, period_starts, dt, method=method, max_gap_sec=3 * dt
-        )
+        avg_ramp = interval_average_channel(t_obs, ramp_vals, period_starts, dt, method=method, max_gap_sec=3 * dt)
         expected_ramp = a + b * (period_starts + 0.5 * dt)
         np.testing.assert_allclose(avg_ramp, expected_ramp, rtol=1e-11, atol=1e-11)
 

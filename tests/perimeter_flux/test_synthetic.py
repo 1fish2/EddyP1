@@ -123,9 +123,7 @@ class TestSyntheticPhysicsAndTargets:
         assert (res.hourly["n_asvs_hull"] == 4).all()
 
         pseudo_ids = (
-            res.aligned_asvs.filter(
-                pl.col("asv_id").map_elements(is_pseudo_asv_id, return_dtype=pl.Boolean)
-            )["asv_id"]
+            res.aligned_asvs.filter(pl.col("asv_id").map_elements(is_pseudo_asv_id, return_dtype=pl.Boolean))["asv_id"]
             .unique()
             .sort()
             .to_list()
@@ -237,8 +235,6 @@ class TestSyntheticPhysicsAndTargets:
         res = compute_acpf(asv_df, met_df)
 
         # Exercise interior Oshen5: 6 total ASVs with 5 on hull
-        interior_hours = res.hourly.filter(
-            (pl.col("n_asvs_total") == 6) & (pl.col("n_asvs_hull") == 5)
-        )
+        interior_hours = res.hourly.filter((pl.col("n_asvs_total") == 6) & (pl.col("n_asvs_hull") == 5))
         assert interior_hours.height > 0
         assert (interior_hours["error_bar"] == ErrorBar.STABLE.value).all()

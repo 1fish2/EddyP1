@@ -104,9 +104,7 @@ class TestAnalyticalBoxFluxAndInvariants:
         u, v = 6.5, -3.2
         gx, gy = -1.5e-5, 0.8e-5  # grad(c) dot w = -9.75e-5 - 2.56e-5 = -1.231e-4 < 0 -> net uptake (+)
         mblh = 900.0
-        obs = _make_acapulco_observations(
-            u_wind=u, v_wind=v, grad_x_ppm_per_m=gx, grad_y_ppm_per_m=gy
-        )
+        obs = _make_acapulco_observations(u_wind=u, v_wind=v, grad_x_ppm_per_m=gx, grad_y_ppm_per_m=gy)
 
         res = compute_period_flux(obs, mblh_m=mblh)
         assert res.error_bar is ErrorBar.STABLE
@@ -127,9 +125,7 @@ class TestAnalyticalBoxFluxAndInvariants:
         )
 
         # Reversing wind reverses sign (outgassing < 0)
-        obs_rev = _make_acapulco_observations(
-            u_wind=-u, v_wind=-v, grad_x_ppm_per_m=gx, grad_y_ppm_per_m=gy
-        )
+        obs_rev = _make_acapulco_observations(u_wind=-u, v_wind=-v, grad_x_ppm_per_m=gx, grad_y_ppm_per_m=gy)
         res_rev = compute_period_flux(obs_rev, mblh_m=mblh)
         assert math.isclose(res_rev.lateral_cdrr_tco2_hr, -expected_cdrr, rel_tol=1e-10)
 
@@ -192,14 +188,10 @@ class TestAnalyticalBoxFluxAndInvariants:
         res_base = compute_period_flux(obs_base, mblh_m=1000.0)
         res_shifted = compute_period_flux(obs_shifted, mblh_m=1000.0)
 
-        assert math.isclose(
-            res_shifted.lateral_cdrr_tco2_hr, res_base.lateral_cdrr_tco2_hr, rel_tol=1e-10
-        )
+        assert math.isclose(res_shifted.lateral_cdrr_tco2_hr, res_base.lateral_cdrr_tco2_hr, rel_tol=1e-10)
         assert math.isclose(res_shifted.co2_ref_ppm - res_base.co2_ref_ppm, 1000.0, abs_tol=1e-10)
         for e0, e1 in zip(res_base.edges, res_shifted.edges, strict=True):
-            assert math.isclose(
-                e1.edge_outward_flux_tco2_hr, e0.edge_outward_flux_tco2_hr, rel_tol=1e-10
-            )
+            assert math.isclose(e1.edge_outward_flux_tco2_hr, e0.edge_outward_flux_tco2_hr, rel_tol=1e-10)
 
 
 class TestCanonicalHullOrderingAndInteriorASVs:
@@ -293,9 +285,7 @@ class TestWindModesAndDivergenceDiagnostic:
 
     def test_external_wind_mode_uses_external_vector_and_validates_presence(self):
         gx, gy = -1.5e-5, 0.5e-5
-        obs = _make_acapulco_observations(
-            u_wind=1.0, v_wind=1.0, grad_x_ppm_per_m=gx, grad_y_ppm_per_m=gy
-        )
+        obs = _make_acapulco_observations(u_wind=1.0, v_wind=1.0, grad_x_ppm_per_m=gx, grad_y_ppm_per_m=gy)
         ext_u, ext_v = 10.0, -4.0
         cfg = ACPFConfig(wind_mode=WindMode.EXTERNAL)
 
@@ -459,15 +449,9 @@ class TestDegenerateGeometryAndInsufficientInputs:
 
         # Varying diamond_offset_ratio scales Phi_lat linearly while leaving areal psi_lat invariant
         for ratio in (0.15, 0.30, 0.50):
-            res_r = compute_period_flux(
-                obs_shuffled, mblh_m=mblh, config=ACPFConfig(diamond_offset_ratio=ratio)
-            )
-            assert math.isclose(
-                res_r.lateral_cdrr_tco2_hr, expected_cdrr * (ratio / 0.5), rel_tol=1e-10
-            )
-            assert math.isclose(
-                res_r.lateral_cdrr_tco2_km2_hr, res.lateral_cdrr_tco2_km2_hr, rel_tol=1e-11
-            )
+            res_r = compute_period_flux(obs_shuffled, mblh_m=mblh, config=ACPFConfig(diamond_offset_ratio=ratio))
+            assert math.isclose(res_r.lateral_cdrr_tco2_hr, expected_cdrr * (ratio / 0.5), rel_tol=1e-10)
+            assert math.isclose(res_r.lateral_cdrr_tco2_km2_hr, res.lateral_cdrr_tco2_km2_hr, rel_tol=1e-11)
 
         # Inspect pseudo-ASVs in asv_details
         by_id = {d.asv_id: d for d in res.asv_details}

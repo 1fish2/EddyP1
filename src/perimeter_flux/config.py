@@ -193,16 +193,12 @@ class ACPFConfig:
 
     def __post_init__(self) -> None:
         if not isinstance(self.time_interval, timedelta):
-            raise TypeError(
-                f"time_interval must be a timedelta, got {type(self.time_interval).__name__}."
-            )
+            raise TypeError(f"time_interval must be a timedelta, got {type(self.time_interval).__name__}.")
         if self.time_interval <= timedelta(0):
             raise ValueError(f"time_interval must be > 0, got {self.time_interval!r}.")
 
         if not isinstance(self.max_interp_gap, timedelta):
-            raise TypeError(
-                f"max_interp_gap must be a timedelta, got {type(self.max_interp_gap).__name__}."
-            )
+            raise TypeError(f"max_interp_gap must be a timedelta, got {type(self.max_interp_gap).__name__}.")
         if self.max_interp_gap <= timedelta(0):
             raise ValueError(f"max_interp_gap must be > 0, got {self.max_interp_gap!r}.")
 
@@ -212,9 +208,7 @@ class ACPFConfig:
                 f"got {type(self.interpolation_method).__name__}."
             )
         if not isinstance(self.wind_mode, WindMode):
-            raise TypeError(
-                f"wind_mode must be a WindMode enum member, got {type(self.wind_mode).__name__}."
-            )
+            raise TypeError(f"wind_mode must be a WindMode enum member, got {type(self.wind_mode).__name__}.")
 
         _validate_positive_finite("min_hull_area_m2", self.min_hull_area_m2)
         _validate_bounded_finite(

@@ -54,13 +54,9 @@ def latlon_to_ecef(lat_deg: ArrayLike, lon_deg: ArrayLike) -> NDArray[np.float64
     lat_arr = np.atleast_1d(np.asarray(lat_deg, dtype=np.float64))
     lon_arr = np.atleast_1d(np.asarray(lon_deg, dtype=np.float64))
     if lat_arr.ndim != 1 or lon_arr.ndim != 1:
-        raise ValueError(
-            f"lat_deg and lon_deg must be 1D sequences, got shapes {lat_arr.shape} and {lon_arr.shape}."
-        )
+        raise ValueError(f"lat_deg and lon_deg must be 1D sequences, got shapes {lat_arr.shape} and {lon_arr.shape}.")
     if lat_arr.shape != lon_arr.shape:
-        raise ValueError(
-            f"lat_deg and lon_deg must have the same 1D shape, got {lat_arr.shape} and {lon_arr.shape}."
-        )
+        raise ValueError(f"lat_deg and lon_deg must have the same 1D shape, got {lat_arr.shape} and {lon_arr.shape}.")
     if lat_arr.size == 0:
         return np.empty((0, 3), dtype=np.float64)
 

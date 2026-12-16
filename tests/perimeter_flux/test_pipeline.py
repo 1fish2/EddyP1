@@ -155,16 +155,10 @@ class TestEndToEndAsyncPipeline:
         h_eff = effective_mblh_m(mblh, DEFAULT_T_AIR_K)
         expected_cdrr = KG_PER_S_TO_T_PER_HR * kappa * h_eff * (-(gx * u_wind + gy * v_wind)) * area_m2
 
-        np.testing.assert_allclose(
-            result.hourly["lateral_cdrr_tco2_hr"].to_numpy(), expected_cdrr, rtol=1e-10
-        )
+        np.testing.assert_allclose(result.hourly["lateral_cdrr_tco2_hr"].to_numpy(), expected_cdrr, rtol=1e-10)
         # 1 ULP on ~420 ppm over a ~38,000 km^2 MBL column is ~4e-9 tCO2/hr
-        np.testing.assert_allclose(
-            result.hourly["storage_flux_tco2_hr"].to_numpy(), 0.0, atol=1e-7
-        )
-        np.testing.assert_allclose(
-            result.hourly["storage_adjusted_cdrr_tco2_hr"].to_numpy(), expected_cdrr, rtol=1e-10
-        )
+        np.testing.assert_allclose(result.hourly["storage_flux_tco2_hr"].to_numpy(), 0.0, atol=1e-7)
+        np.testing.assert_allclose(result.hourly["storage_adjusted_cdrr_tco2_hr"].to_numpy(), expected_cdrr, rtol=1e-10)
 
         # Verify canonical hull start in hourly and edges tables
         assert result.hourly["hull_start_asv_id"].to_list() == ["Oshen1"] * 5
@@ -275,9 +269,7 @@ class TestEndToEndAsyncPipeline:
                 "v_wind": pl.Float64,
             }
         )
-        empty_met = pl.DataFrame(
-            schema={"timestamp": pl.Datetime("us", "UTC"), "mblh_m": pl.Float64}
-        )
+        empty_met = pl.DataFrame(schema={"timestamp": pl.Datetime("us", "UTC"), "mblh_m": pl.Float64})
         res = compute_acpf(empty_asv, empty_met)
         assert res.hourly.height == 0
         assert res.edges.height == 0
@@ -293,9 +285,7 @@ class TestInterPeriodStabilityAndPrecedence:
         headings_deg = [350.0, 10.0, 350.0]
         u_seq = [speed * math.cos(math.radians(a)) for a in headings_deg]
         v_seq = [speed * math.sin(math.radians(a)) for a in headings_deg]
-        aligned_asvs, aligned_met = _build_aligned_acapulco_inputs(
-            3, u_by_hour=u_seq, v_by_hour=v_seq
-        )
+        aligned_asvs, aligned_met = _build_aligned_acapulco_inputs(3, u_by_hour=u_seq, v_by_hour=v_seq)
 
         res = compute_acpf_from_aligned(aligned_asvs, aligned_met)
         deltas = res.hourly["wind_dir_delta_deg"].to_numpy()
@@ -398,18 +388,12 @@ class TestStorageTermAndSynopticFrontCancellation:
         area_m2 = float(res.hourly["hull_area_km2"][0]) * 1e6
         kappa = co2_mass_per_ppm_kg_m3(DEFAULT_T_AIR_K, DEFAULT_P_ATM_PA)
         h_eff = effective_mblh_m(1000.0, DEFAULT_T_AIR_K)
-        expected_stor = (
-            -KG_PER_S_TO_T_PER_HR * kappa * area_m2 * h_eff * (rate_ppm_per_hr / 3600.0)
-        )
+        expected_stor = -KG_PER_S_TO_T_PER_HR * kappa * area_m2 * h_eff * (rate_ppm_per_hr / 3600.0)
         assert expected_stor > 0.0
 
         np.testing.assert_allclose(res.hourly["lateral_cdrr_tco2_hr"].to_numpy(), 0.0, atol=1e-12)
-        np.testing.assert_allclose(
-            res.hourly["storage_flux_tco2_hr"].to_numpy(), expected_stor, rtol=1e-10
-        )
-        np.testing.assert_allclose(
-            res.hourly["storage_adjusted_cdrr_tco2_hr"].to_numpy(), expected_stor, rtol=1e-10
-        )
+        np.testing.assert_allclose(res.hourly["storage_flux_tco2_hr"].to_numpy(), expected_stor, rtol=1e-10)
+        np.testing.assert_allclose(res.hourly["storage_adjusted_cdrr_tco2_hr"].to_numpy(), expected_stor, rtol=1e-10)
 
     def test_contiguous_boundary_centered_and_isolated_storage_stencils(self):
         # 8 hours with quadratic box CO2 c(h) = 420 + 0.2 * h^2 so forward/centered/backward differ!
@@ -476,9 +460,7 @@ class TestSummarizeWindow:
         ).with_columns(pl.col("period_start").cast(pl.Datetime("us", "UTC")))
 
         # 3-hour rolling window accepting <= UNSTABLE_WIND_OR_MBLH
-        summary = summarize_window(
-            hourly, timedelta(hours=3), max_error_bar=ErrorBar.UNSTABLE_WIND_OR_MBLH
-        )
+        summary = summarize_window(hourly, timedelta(hours=3), max_error_bar=ErrorBar.UNSTABLE_WIND_OR_MBLH)
         assert summary.height == 6
         assert summary.schema["worst_error_bar"] == ERROR_BAR_DTYPE
 

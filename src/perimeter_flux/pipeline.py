@@ -193,9 +193,7 @@ def _infer_period_starts(asv_telemetry: pl.DataFrame, config: ACPFConfig) -> pl.
     if last_end_us - first_us < dt_us:
         return pl.Series("period_start", [], dtype=pl.Datetime("us", "UTC"))
 
-    return pl.Series("period_start", range(first_us, last_end_us, dt_us), dtype=pl.Int64).cast(
-        pl.Datetime("us", "UTC")
-    )
+    return pl.Series("period_start", range(first_us, last_end_us, dt_us), dtype=pl.Int64).cast(pl.Datetime("us", "UTC"))
 
 
 def _opt_float(val: object) -> float | None:
@@ -370,11 +368,7 @@ def compute_acpf_from_aligned(
         if not valid_flux[k]:
             continue
         prev_ok = k > 0 and valid_flux[k - 1] and int(periods_us[k] - periods_us[k - 1]) == dt_us
-        next_ok = (
-            k + 1 < n_periods
-            and valid_flux[k + 1]
-            and int(periods_us[k + 1] - periods_us[k]) == dt_us
-        )
+        next_ok = k + 1 < n_periods and valid_flux[k + 1] and int(periods_us[k + 1] - periods_us[k]) == dt_us
         if prev_ok and next_ok:
             dc_dt = (box_co2[k + 1] - box_co2[k - 1]) / (2.0 * dt_sec)
         elif next_ok:

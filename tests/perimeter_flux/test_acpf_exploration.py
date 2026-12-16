@@ -46,18 +46,14 @@ class TestAltairChartBuildersAcrossScenarios:
         win = summarize_window(res.hourly, timedelta(hours=6))
 
         # 1. Hourly CDRR & ErrorBar Overview
-        hourly_chart = build_hourly_cdrr_chart(
-            res.hourly, expected_cdrr_tco2_hr=meta.expected_cdrr_tco2_hr
-        )
+        hourly_chart = build_hourly_cdrr_chart(res.hourly, expected_cdrr_tco2_hr=meta.expected_cdrr_tco2_hr)
         hourly_spec = _assert_valid_vegalite_json(hourly_chart)
         assert "layer" in hourly_spec
         assert len(hourly_spec["layer"]) >= 3
 
         # 2. Selected-Hour Polygon, Normals & Per-Edge Flux Map
         mid_period = res.hourly["period_start"][res.hourly.height // 2]
-        poly_chart = build_polygon_flux_map(
-            res.edges, res.aligned_asvs, res.hourly, selected_period=mid_period
-        )
+        poly_chart = build_polygon_flux_map(res.edges, res.aligned_asvs, res.hourly, selected_period=mid_period)
         poly_spec = _assert_valid_vegalite_json(poly_chart)
         assert "layer" in poly_spec
 
@@ -80,9 +76,7 @@ class TestAltairChartBuildersAcrossScenarios:
         res = compute_acpf(asv_df, met_df)
         mid_period = res.hourly["period_start"][res.hourly.height // 2]
 
-        poly_chart = build_polygon_flux_map(
-            res.edges, res.aligned_asvs, res.hourly, selected_period=mid_period
-        )
+        poly_chart = build_polygon_flux_map(res.edges, res.aligned_asvs, res.hourly, selected_period=mid_period)
         spec = _assert_valid_vegalite_json(poly_chart)
         # Verify both hull and interior ASV roles are represented in the serialized datasets
         datasets_json = json.dumps(spec.get("datasets", {}))
@@ -96,9 +90,7 @@ class TestAltairChartBuildersAcrossScenarios:
         res = compute_acpf(asv_df, met_df)
         mid_period = res.hourly["period_start"][res.hourly.height // 2]
 
-        poly_chart = build_polygon_flux_map(
-            res.edges, res.aligned_asvs, res.hourly, selected_period=mid_period
-        )
+        poly_chart = build_polygon_flux_map(res.edges, res.aligned_asvs, res.hourly, selected_period=mid_period)
         poly_spec = _assert_valid_vegalite_json(poly_chart)
         poly_datasets = json.dumps(poly_spec.get("datasets", {}))
         assert "*Oshen1-Oshen2" in poly_datasets
@@ -148,9 +140,7 @@ class TestAltairChartBuildersAcrossScenarios:
         )
 
     def test_idl_equator_scenario_renders_cleanly(self):
-        asv_df, met_df, meta = generate_scenario(
-            "steady_drawdown", vertices=IDL_EQUATOR_EDDY_VERTICES
-        )
+        asv_df, met_df, meta = generate_scenario("steady_drawdown", vertices=IDL_EQUATOR_EDDY_VERTICES)
         res = compute_acpf(asv_df, met_df)
         mid_period = res.hourly["period_start"][0]
         _assert_valid_vegalite_json(
@@ -351,11 +341,7 @@ class TestSummaryTablesAndNotebookIntegrity:
 
         # Panel 2 display output places '<' and '>' to the right of hour_slider
         panel2_html: str | None = next(
-            (
-                out.text
-                for out in outputs
-                if hasattr(out, "text") and "2. Selected-Hour Polygon" in out.text
-            ),
+            (out.text for out in outputs if hasattr(out, "text") and "2. Selected-Hour Polygon" in out.text),
             None,
         )
         assert panel2_html is not None
@@ -363,4 +349,3 @@ class TestSummaryTablesAndNotebookIntegrity:
         prev_pos = panel2_html.find(hour_prev_btn._id)
         next_pos = panel2_html.find(hour_next_btn._id)
         assert 0 <= slider_pos < prev_pos < next_pos
-

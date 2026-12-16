@@ -82,9 +82,8 @@ class TestLatLonToECEF:
         lons = np.linspace(-180.0, 180.0, 37)
         xyz = latlon_to_ecef(lats, lons)
 
-        ellipsoid_eq = (
-            (xyz[:, 0] ** 2 + xyz[:, 1] ** 2) / (WGS84_SEMI_MAJOR_M**2)
-            + (xyz[:, 2] ** 2) / (WGS84_SEMI_MINOR_M**2)
+        ellipsoid_eq = (xyz[:, 0] ** 2 + xyz[:, 1] ** 2) / (WGS84_SEMI_MAJOR_M**2) + (xyz[:, 2] ** 2) / (
+            WGS84_SEMI_MINOR_M**2
         )
         np.testing.assert_allclose(ellipsoid_eq, 1.0, rtol=0.0, atol=1e-14)
 
@@ -104,9 +103,7 @@ class TestECEFToLatLon:
     """Inverse ECEF-to-geodetic precision across globe, poles, and interior centroids."""
 
     def test_round_trip_precision_across_globe(self):
-        lat_grid = np.array(
-            [-90.0, -89.999, -75.0, -45.0, -13.4, -0.001, 0.0, 0.001, 13.4, 45.0, 75.0, 89.999, 90.0]
-        )
+        lat_grid = np.array([-90.0, -89.999, -75.0, -45.0, -13.4, -0.001, 0.0, 0.001, 13.4, 45.0, 75.0, 89.999, 90.0])
         lon_grid = np.array([-179.9, -120.5, -101.7, -0.5, 0.0, 0.5, 90.0, 179.9])
         lat_mesh, lon_mesh = np.meshgrid(lat_grid, lon_grid, indexing="ij")
         lats = lat_mesh.ravel()
@@ -240,9 +237,8 @@ class TestECEFOriginFromPoints:
         assert -102.0 < math.degrees(origin_lon_rad) < -101.4
 
         # Projected origin must lie exactly on the sea-level WGS 84 ellipsoid
-        ellipsoid_eq = (
-            (origin_xyz[0] ** 2 + origin_xyz[1] ** 2) / (WGS84_SEMI_MAJOR_M**2)
-            + (origin_xyz[2] ** 2) / (WGS84_SEMI_MINOR_M**2)
+        ellipsoid_eq = (origin_xyz[0] ** 2 + origin_xyz[1] ** 2) / (WGS84_SEMI_MAJOR_M**2) + (origin_xyz[2] ** 2) / (
+            WGS84_SEMI_MINOR_M**2
         )
         assert math.isclose(float(ellipsoid_eq), 1.0, abs_tol=1e-14)
 

@@ -295,9 +295,7 @@ def _scenario_async_sailboat_motion(
         sin_a = np.sin(angles)
         x_t = xy_base[idx, 0] * cos_a - xy_base[idx, 1] * sin_a
         y_t = xy_base[idx, 0] * sin_a + xy_base[idx, 1] * cos_a
-        lats_t, lons_t = local_en_to_latlon(
-            np.column_stack((x_t, y_t)), origin_lat_deg, origin_lon_deg
-        )
+        lats_t, lons_t = local_en_to_latlon(np.column_stack((x_t, y_t)), origin_lat_deg, origin_lon_deg)
 
         bob = 2.8 * np.sin(2.0 * math.pi * t_sec / bob_period_sec + phase)
         u_t = u_mean + bob * perp_u

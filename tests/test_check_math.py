@@ -142,9 +142,7 @@ class TestDisplayBlocksAndMultiRow:
 
         bad_spacing = "$$\na = 1 \\\\[8pt]\nb = 2\n$$\n"
         issues = _issues(bad_spacing)
-        assert any(
-            i.rule == "row-break-not-eol" and "[8pt]" in i.message for i in issues
-        )
+        assert any(i.rule == "row-break-not-eol" and "[8pt]" in i.message for i in issues)
 
         bad_inline = "Inline $a \\\\ b$ fails.\n"
         assert "row-break-not-eol" in _rules(bad_inline)
@@ -167,17 +165,13 @@ class TestDisplayBlocksAndMultiRow:
         bad_with_continuation = "1. First\n\n$$\nx = 1\n$$\n\n   Continuation.\n"
         assert "display-in-numbered-list" in _rules(bad_with_continuation)
 
-        good_bullet = (
-            "- Bullet mechanism:\n\n$$\nx = 1\n$$\n\n  Indented explanation.\n"
-        )
+        good_bullet = "- Bullet mechanism:\n\n$$\nx = 1\n$$\n\n  Indented explanation.\n"
         assert _issues(good_bullet) == ()
 
         good_subheading = "#### Step 1\n\nDescription:\n\n$$\nx = 1\n$$\n"
         assert _issues(good_subheading) == ()
 
-        good_after_finished_list = (
-            "1. One.\n2. Two.\n\nTop-level paragraph.\n\n$$\nx = 1\n$$\n"
-        )
+        good_after_finished_list = "1. One.\n2. Two.\n\nTop-level paragraph.\n\n$$\nx = 1\n$$\n"
         assert _issues(good_after_finished_list) == ()
 
 
@@ -187,10 +181,7 @@ class TestParenthesesLinksBoldItalics:
     def test_paren_before_math_and_closing_paren_edge_case(self):
         assert "paren-before-math" in _rules("Origin ($x$ = East).\n")
         assert "closing-paren-math-paren" in _rules("Text (see $(a + b)$).\n")
-        assert (
-            _issues("Pure $(h _ {\\text{ellip}} = 0)$ and mixed (where $x$ = East).\n")
-            == ()
-        )
+        assert _issues("Pure $(h _ {\\text{ellip}} = 0)$ and mixed (where $x$ = East).\n") == ()
 
     def test_zero_width_space_detected(self):
         issues = _issues("Hidden small-\u200b$H$ space.\n")
@@ -254,9 +245,7 @@ class TestBackslashPunctuationAndMacros:
         assert _issues(good) == ()
 
     def test_bare_pipe_detected(self):
-        assert "bare-pipe-in-math" in _rules(
-            "$|x|$ and $\\lbrace x | x > 0 \\rbrace$\n"
-        )
+        assert "bare-pipe-in-math" in _rules("$|x|$ and $\\lbrace x | x > 0 \\rbrace$\n")
         assert _issues("$\\lvert x \\rvert$ and $\\lVert w \\rVert$\n") == ()
 
     def test_forbidden_operatorname(self):
@@ -323,9 +312,7 @@ class TestRepositoryFilesAndCLI:
             report = check_math.check_file(_REPO_ROOT / rel)
             assert report.issues == (), f"Unexpected issues in {rel}: {report.issues}"
 
-    def test_cli_returns_zero_on_clean_file_and_one_on_issues(
-        self, tmp_path: Path, capsys
-    ):
+    def test_cli_returns_zero_on_clean_file_and_one_on_issues(self, tmp_path: Path, capsys):
         clean_md = tmp_path / "clean.md"
         clean_md.write_text("# Clean\n\nFormula $x _ i = 1$.\n", encoding="utf-8")
         assert check_math.main([str(clean_md)]) == 0

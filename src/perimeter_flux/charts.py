@@ -42,12 +42,7 @@ def _sanitize_for_altair(df: pl.DataFrame) -> pl.DataFrame:
         if isinstance(dtype, pl.Enum):
             exprs.append(pl.col(name).cast(pl.String).alias(name))
         elif dtype in (pl.Float64, pl.Float32):
-            exprs.append(
-                pl.when(pl.col(name).is_finite())
-                .then(pl.col(name))
-                .otherwise(None)
-                .alias(name)
-            )
+            exprs.append(pl.when(pl.col(name).is_finite()).then(pl.col(name)).otherwise(None).alias(name))
     return df.with_columns(exprs) if exprs else df
 
 
@@ -150,20 +145,14 @@ def build_sensor_reliability_table(aligned_asvs_df: pl.DataFrame) -> pl.DataFram
     if real_df.height == 0:
         return pl.DataFrame(schema=schema)
 
-    finite_diff = pl.when(pl.col("co2_sensor_diff_ppm").is_finite()).then(
-        pl.col("co2_sensor_diff_ppm")
-    )
+    finite_diff = pl.when(pl.col("co2_sensor_diff_ppm").is_finite()).then(pl.col("co2_sensor_diff_ppm"))
     finite_const = pl.when(pl.col("wind_constancy").is_finite()).then(pl.col("wind_constancy"))
     return (
         real_df.group_by("asv_id")
         .agg(
             pl.len().cast(pl.Int64).alias("n_periods"),
             pl.col("co2_sensor_flagged").sum().cast(pl.Int64).alias("n_flagged_periods"),
-            pl.col("co2_sensor_diff_ppm")
-            .is_infinite()
-            .sum()
-            .cast(pl.Int64)
-            .alias("n_single_sensor_periods"),
+            pl.col("co2_sensor_diff_ppm").is_infinite().sum().cast(pl.Int64).alias("n_single_sensor_periods"),
             finite_diff.max().round(3).alias("max_finite_diff_ppm"),
             finite_diff.mean().round(3).alias("mean_finite_diff_ppm"),
             finite_const.mean().round(3).alias("mean_wind_constancy"),
@@ -315,9 +304,9 @@ def build_polygon_flux_map(
         edges_enriched = edges_p.with_columns(
             (pl.col("mid_x_km") + pl.col("normal_x") * normal_len_km).alias("nx_end_km"),
             (pl.col("mid_y_km") + pl.col("normal_y") * normal_len_km).alias("ny_end_km"),
-            (
-                (pl.arctan2(pl.col("normal_x"), pl.col("normal_y")) * (180.0 / math.pi)) % 360.0
-            ).alias("normal_angle_deg"),
+            ((pl.arctan2(pl.col("normal_x"), pl.col("normal_y")) * (180.0 / math.pi)) % 360.0).alias(
+                "normal_angle_deg"
+            ),
             pl.format(
                 "{} t/h",
                 pl.col("edge_outward_flux_tco2_hr").round(1),
@@ -428,9 +417,7 @@ def build_polygon_flux_map(
         .alias("role"),
         (pl.col("x_km") + pl.col("u_wind") * wind_scale_km_per_ms).alias("wx_end_km"),
         (pl.col("y_km") + pl.col("v_wind") * wind_scale_km_per_ms).alias("wy_end_km"),
-        ((pl.arctan2(pl.col("u_wind"), pl.col("v_wind")) * (180.0 / math.pi)) % 360.0).alias(
-            "wind_angle_deg"
-        ),
+        ((pl.arctan2(pl.col("u_wind"), pl.col("v_wind")) * (180.0 / math.pi)) % 360.0).alias("wind_angle_deg"),
         pl.format("{} ({} ppm)", pl.col("asv_id"), pl.col("co2_ppm").round(2)).alias("asv_label"),
     )
 
@@ -586,11 +573,7 @@ def build_storage_cancellation_chart(
     ]
     comp_colors = ["#1f77b4", "#ff7f0e", "#2ca02c", "#9467bd"]
 
-    zero_rule = (
-        alt.Chart(pl.DataFrame({"y": [0.0]}))
-        .mark_rule(color="#888888", strokeDash=[3, 3])
-        .encode(y="y:Q")
-    )
+    zero_rule = alt.Chart(pl.DataFrame({"y": [0.0]})).mark_rule(color="#888888", strokeDash=[3, 3]).encode(y="y:Q")
     flux_lines = (
         alt.Chart(flux_long)
         .mark_line(strokeWidth=2.2)

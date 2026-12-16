@@ -82,9 +82,7 @@ class TestConstants:
         eff_1000m = scale_height_m * (1.0 - math.exp(-1000.0 / scale_height_m))
         assert math.isclose(eff_1000m, 943.9, rel_tol=1e-3)
 
-        kappa_co2 = (
-            1e-6 * DEFAULT_P_ATM_PA * MOLAR_MASS_CO2_KG / (UNIVERSAL_GAS_CONSTANT * DEFAULT_T_AIR_K)
-        )
+        kappa_co2 = 1e-6 * DEFAULT_P_ATM_PA * MOLAR_MASS_CO2_KG / (UNIVERSAL_GAS_CONSTANT * DEFAULT_T_AIR_K)
         assert math.isclose(kappa_co2, 1.8297e-6, rel_tol=1e-3)
 
     def test_default_qa_threshold_constants(self):

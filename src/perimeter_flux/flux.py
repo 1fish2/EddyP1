@@ -237,8 +237,7 @@ def compute_period_flux(
     for obs in observations:
         if is_pseudo_asv_id(obs.asv_id):
             raise ValueError(
-                f"asv_id starting with {PSEUDO_ASV_PREFIX!r} is reserved for extrapolated "
-                f"pseudo-ASVs: {obs.asv_id!r}."
+                f"asv_id starting with {PSEUDO_ASV_PREFIX!r} is reserved for extrapolated pseudo-ASVs: {obs.asv_id!r}."
             )
         if obs.asv_id in seen_ids:
             raise ValueError(f"Duplicate asv_id in observations: {obs.asv_id!r}.")
@@ -296,11 +295,7 @@ def compute_period_flux(
         constancies = [float(r[0].wind_constancy) for r in reconciled if math.isfinite(r[0].wind_constancy)]
         wind_constancy_min = min(constancies) if constancies else nan
 
-        drifts = [
-            float(r[0].asv_drift_speed_m_s)
-            for r in reconciled
-            if math.isfinite(r[0].asv_drift_speed_m_s)
-        ]
+        drifts = [float(r[0].asv_drift_speed_m_s) for r in reconciled if math.isfinite(r[0].asv_drift_speed_m_s)]
         max_drift = max(drifts) if drifts else nan
 
         max_co2_diff = max(r[4] for r in reconciled)
@@ -417,15 +412,8 @@ def compute_period_flux(
             if cand_hull is not None:
                 cand_area = float(cand_hull.volume)  # 2D area in SciPy ConvexHull
                 cand_perim = float(cand_hull.area)  # 1D perimeter in SciPy ConvexHull
-                cand_comp = (
-                    (4.0 * math.pi * cand_area) / (cand_perim * cand_perim)
-                    if cand_perim > 0.0
-                    else 0.0
-                )
-                if (
-                    cand_area >= config.min_hull_area_m2
-                    and cand_comp >= config.min_hull_compactness
-                ):
+                cand_comp = (4.0 * math.pi * cand_area) / (cand_perim * cand_perim) if cand_perim > 0.0 else 0.0
+                if cand_area >= config.min_hull_area_m2 and cand_comp >= config.min_hull_compactness:
                     hull = cand_hull
                     hull_area_m2 = cand_area
                     hull_perimeter_m = cand_perim
@@ -544,9 +532,7 @@ def compute_period_flux(
         )
 
         # Wind-to-chord acute alignment check beta_w <= max_extrapolated_wind_angle_deg
-        align_u, align_v = (
-            (ext_u, ext_v) if config.wind_mode is WindMode.EXTERNAL else (mean_u, mean_v)
-        )
+        align_u, align_v = (ext_u, ext_v) if config.wind_mode is WindMode.EXTERNAL else (mean_u, mean_v)
         if math.hypot(align_u, align_v) > MIN_WIND_SPEED_EPS:
             tx = chord_dx / d12
             ty = chord_dy / d12
