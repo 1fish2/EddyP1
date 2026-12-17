@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 from datetime import UTC, datetime, timedelta
@@ -15,15 +16,25 @@ from perimeter_flux.charts import (
     ERROR_BAR_DOMAIN,
     build_co2_sensor_comparison_chart,
     build_hourly_cdrr_chart,
+    build_method_comparison_chart,
     build_polygon_flux_map,
     build_sensor_reliability_table,
     build_storage_cancellation_chart,
     compute_kpis,
 )
-from perimeter_flux.config import ACPFConfig, ErrorBar
-from perimeter_flux.pipeline import compute_acpf, summarize_window
+from perimeter_flux.config import ACPFConfig, ErrorBar, FluxMethod
+from perimeter_flux.pipeline import compare_flux_methods, compute_acpf, summarize_window
 from perimeter_flux.sample_data import IDL_EQUATOR_EDDY_VERTICES
 from perimeter_flux.synthetic import SCENARIO_NAMES, generate_scenario
+
+
+@functools.cache
+def _cached_run(scenario_name: str, flux_method: FluxMethod = FluxMethod.WIND_TRAVEL_TIME):
+    asv_df, met_df, meta = generate_scenario(scenario_name)
+    cfg = ACPFConfig(flux_method=flux_method)
+    res = compute_acpf(asv_df, met_df, config=cfg)
+    win = summarize_window(res.hourly, timedelta(hours=6))
+    return asv_df, met_df, meta, cfg, res, win
 
 
 def _assert_valid_vegalite_json(chart: alt.TopLevelMixin) -> dict:
@@ -36,17 +47,18 @@ def _assert_valid_vegalite_json(chart: alt.TopLevelMixin) -> dict:
 
 
 class TestAltairChartBuildersAcrossScenarios:
-    """Validate all 4 chart builders across every synthetic scenario (including 7-ASV sharp front)."""
+    """Validate all chart builders across every synthetic scenario (including 96-hr ship benchmarks)."""
 
     @pytest.mark.parametrize("scenario_name", SCENARIO_NAMES)
     def test_all_charts_valid_vegalite_for_scenario(self, scenario_name: str):
-        asv_df, met_df, meta = generate_scenario(scenario_name)
-        cfg = ACPFConfig()
-        res = compute_acpf(asv_df, met_df, config=cfg)
-        win = summarize_window(res.hourly, timedelta(hours=6))
+        _, _, meta, cfg, res, win = _cached_run(scenario_name)
 
-        # 1. Hourly CDRR & ErrorBar Overview
-        hourly_chart = build_hourly_cdrr_chart(res.hourly, expected_cdrr_tco2_hr=meta.expected_cdrr_tco2_hr)
+        # 1. Hourly CDRR & ErrorBar Overview (with scalar or time-varying ground truth)
+        hourly_chart = build_hourly_cdrr_chart(
+            res.hourly,
+            expected_cdrr_tco2_hr=meta.expected_cdrr_tco2_hr,
+            ground_truth_df=meta.ground_truth_hourly,
+        )
         hourly_spec = _assert_valid_vegalite_json(hourly_chart)
         assert "layer" in hourly_spec
         assert len(hourly_spec["layer"]) >= 3
@@ -57,7 +69,7 @@ class TestAltairChartBuildersAcrossScenarios:
         poly_spec = _assert_valid_vegalite_json(poly_chart)
         assert "layer" in poly_spec
 
-        # 3. Storage-Term Cancellation Panel
+        # 3. Flux Decomposition Panel (both WTT & COLUMN_STORAGE modes)
         storage_chart = build_storage_cancellation_chart(res.hourly, win)
         storage_spec = _assert_valid_vegalite_json(storage_chart)
         assert "vconcat" in storage_spec
@@ -70,6 +82,39 @@ class TestAltairChartBuildersAcrossScenarios:
         co2_spec = _assert_valid_vegalite_json(co2_chart)
         assert "vconcat" in co2_spec
         assert len(co2_spec["vconcat"]) == 2
+
+    def test_both_flux_methods_and_method_comparison_chart_scopes(self):
+        asv_df, met_df, meta, cfg, res_wtt, win_wtt = _cached_run("multiday_ship_upwind", FluxMethod.WIND_TRAVEL_TIME)
+        _, _, _, _, res_stor, win_stor = _cached_run("multiday_ship_upwind", FluxMethod.COLUMN_STORAGE)
+        assert "net_cdrr_tco2_hr" in res_wtt.hourly.columns
+        assert "net_cdrr_tco2_hr" in res_stor.hourly.columns
+
+        _assert_valid_vegalite_json(build_storage_cancellation_chart(res_wtt.hourly, win_wtt))
+        _assert_valid_vegalite_json(build_storage_cancellation_chart(res_stor.hourly, win_stor))
+
+        kpis = compute_kpis(
+            res_wtt.hourly,
+            expected_cdrr_tco2_hr=meta.expected_cdrr_tco2_hr,
+            ground_truth_df=meta.ground_truth_hourly,
+        )
+        assert kpis["expected_cdrr_tco2_hr"] is not None
+        assert math.isfinite(float(kpis["expected_cdrr_tco2_hr"]))
+        assert kpis["mean_net_error_tco2_hr"] is not None
+        assert kpis["mean_transit_hours"] is not None
+        assert math.isfinite(float(kpis["mean_transit_hours"]))
+        assert kpis["n_backfilled"] == 0
+
+        comp = compare_flux_methods(asv_df, met_df, ground_truth_df=meta.ground_truth_hourly, config=cfg)
+        for scope in ("post_warmup", "full_duration"):
+            comp_chart = build_method_comparison_chart(comp, scope=scope)
+            comp_spec = _assert_valid_vegalite_json(comp_chart)
+            assert "vconcat" in comp_spec
+            assert len(comp_spec["vconcat"]) == 2
+
+        # Also validate comparison chart when ground_truth=None (e.g. combined_showcase)
+        asv_c, met_c, _ = generate_scenario("combined_showcase")
+        comp_no_gt = compare_flux_methods(asv_c, met_c, ground_truth_df=None)
+        _assert_valid_vegalite_json(build_method_comparison_chart(comp_no_gt, scope="post_warmup"))
 
     def test_sharp_front_7asv_polygon_map_includes_interior_oshen7(self):
         asv_df, met_df, _ = generate_scenario("sharp_front_7asv")
@@ -243,6 +288,12 @@ class TestSummaryTablesAndNotebookIntegrity:
         )
         assert len(co2_fields) == len(set(co2_fields)), f"Duplicate legends: {co2_fields}"
 
+        comp = compare_flux_methods(asv_df, met_df)
+        comp_fields = _active_legend_fields(
+            _assert_valid_vegalite_json(build_method_comparison_chart(comp, scope="post_warmup"))
+        )
+        assert len(comp_fields) == len(set(comp_fields)), f"Duplicate legends: {comp_fields}"
+
     def test_marimo_notebook_exists_and_is_valid_app(self):
         repo_root = Path(__file__).parent.parent.parent
         assert not (repo_root / "acpf_exploration.py").exists()
@@ -254,6 +305,8 @@ class TestSummaryTablesAndNotebookIntegrity:
         assert "build_polygon_flux_map" in source
         assert "build_storage_cancellation_chart" in source
         assert "build_co2_sensor_comparison_chart" in source
+        assert "build_method_comparison_chart" in source
+        assert "flux_method_dropdown" in source
         # Every mo.ui.altair_chart call must disable auto legend_selection on composite charts
         assert source.count("mo.ui.altair_chart(") == source.count("legend_selection=False")
 

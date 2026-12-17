@@ -18,6 +18,7 @@ exprs
 fval
 geocenter
 gridding
+halfplanes
 lons
 lVert
 lvert
@@ -33,6 +34,7 @@ operatorname
 oshen
 polsby
 redblue
+rmse
 rVert
 rvert
 scipy
@@ -45,3 +47,5 @@ thinspace
 unif
 vconcat
 vegalite
+Wanninkhof
+wbar

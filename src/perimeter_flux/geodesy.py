@@ -188,6 +188,31 @@ def ecef_to_enu(
     return (xyz - origin) @ rotation.T
 
 
+def project_latlon_to_fixed_en(
+    lat_deg: ArrayLike,
+    lon_deg: ArrayLike,
+    origin_lat_deg: float,
+    origin_lon_deg: float,
+) -> NDArray[np.float64]:
+    """Project geodetic (lat, lon) points to 2D local East-North meters at a fixed origin.
+
+    Uses the sea-level WGS 84 tangent plane anchored at ``(origin_lat_deg, origin_lon_deg)``
+    so historical or drifting hulls share a common local metric frame.
+    """
+    xyz_m = latlon_to_ecef(lat_deg, lon_deg)
+    if xyz_m.shape[0] == 0:
+        return np.empty((0, 2), dtype=np.float64)
+
+    origin_xyz_m = latlon_to_ecef([origin_lat_deg], [origin_lon_deg])[0]
+    enu_m = ecef_to_enu(
+        xyz_m,
+        math.radians(origin_lat_deg),
+        math.radians(origin_lon_deg),
+        origin_xyz_m,
+    )
+    return np.ascontiguousarray(enu_m[:, :2])
+
+
 def project_latlon_to_local_en(
     lat_deg: ArrayLike,
     lon_deg: ArrayLike,

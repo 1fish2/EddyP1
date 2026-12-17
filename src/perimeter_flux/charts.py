@@ -10,11 +10,15 @@ from __future__ import annotations
 
 import math
 from datetime import datetime
+from typing import TYPE_CHECKING, Literal
 
 import altair as alt
 import polars as pl
 
 from perimeter_flux.config import ERROR_BAR_DTYPE, PSEUDO_ASV_PREFIX, ErrorBar
+
+if TYPE_CHECKING:
+    from perimeter_flux.pipeline import MethodComparisonResult
 
 ERROR_BAR_DOMAIN: list[str] = [eb.value for eb in ErrorBar]
 ERROR_BAR_COLORS: list[str] = [
@@ -73,6 +77,7 @@ def compute_kpis(
     hourly_df: pl.DataFrame,
     *,
     expected_cdrr_tco2_hr: float | None = None,
+    ground_truth_df: pl.DataFrame | None = None,
     max_error_bar: ErrorBar = ErrorBar.STABLE,
 ) -> dict[str, float | int | None]:
     """Compute high-level KPI metrics for the ACPF overview banner."""
@@ -82,6 +87,8 @@ def compute_kpis(
             "n_periods": 0,
             "n_stable": 0,
             "n_included": 0,
+            "n_backfilled": 0,
+            "mean_transit_hours": float("nan"),
             "mean_stable_lateral_cdrr": float("nan"),
             "mean_stable_net_cdrr": float("nan"),
             "mean_included_lateral_cdrr": float("nan"),
@@ -99,30 +106,54 @@ def compute_kpis(
     included_df = eb_typed.filter(pl.col("error_bar") <= max_error_bar)
     n_stable = stable_df.height
     n_included = included_df.height
+    n_backfilled = (
+        int(hourly_df["is_startup_backfilled"].sum())
+        if "is_startup_backfilled" in hourly_df.columns
+        else 0
+    )
 
     def _col_mean(df: pl.DataFrame, col: str) -> float:
+        if col not in df.columns:
+            return float("nan")
         valid = df.filter(pl.col(col).is_finite())[col]
         return float(valid.to_numpy().mean()) if valid.len() > 0 else float("nan")
 
     mean_lat = _col_mean(stable_df, "lateral_cdrr_tco2_hr")
-    mean_net = _col_mean(stable_df, "storage_adjusted_cdrr_tco2_hr")
+    mean_net = _col_mean(stable_df, "net_cdrr_tco2_hr")
     mean_inc_lat = _col_mean(included_df, "lateral_cdrr_tco2_hr")
-    mean_inc_net = _col_mean(included_df, "storage_adjusted_cdrr_tco2_hr")
+    mean_inc_net = _col_mean(included_df, "net_cdrr_tco2_hr")
+    mean_transit = _col_mean(included_df, "mean_transit_hours")
 
-    err = (
-        (mean_inc_net - expected_cdrr_tco2_hr)
-        if (expected_cdrr_tco2_hr is not None and math.isfinite(mean_inc_net))
-        else None
-    )
+    eff_expected = expected_cdrr_tco2_hr
+    if eff_expected is None and ground_truth_df is not None and ground_truth_df.height > 0:
+        gt_joined = included_df.select(["period_start", "net_cdrr_tco2_hr"]).join(
+            ground_truth_df.select(["period_start", "expected_cdrr_tco2_hr"]),
+            on="period_start",
+            how="inner",
+        ).filter(pl.col("net_cdrr_tco2_hr").is_finite() & pl.col("expected_cdrr_tco2_hr").is_finite())
+        if gt_joined.height > 0:
+            eff_expected = float(gt_joined["expected_cdrr_tco2_hr"].to_numpy().mean())
+            valid_inc_net = float(gt_joined["net_cdrr_tco2_hr"].to_numpy().mean())
+            err: float | None = valid_inc_net - eff_expected
+        else:
+            err = None
+    else:
+        err = (
+            (mean_inc_net - eff_expected)
+            if (eff_expected is not None and math.isfinite(mean_inc_net))
+            else None
+        )
     return {
         "n_periods": n_periods,
         "n_stable": n_stable,
         "n_included": n_included,
+        "n_backfilled": n_backfilled,
+        "mean_transit_hours": mean_transit,
         "mean_stable_lateral_cdrr": mean_lat,
         "mean_stable_net_cdrr": mean_net,
         "mean_included_lateral_cdrr": mean_inc_lat,
         "mean_included_net_cdrr": mean_inc_net,
-        "expected_cdrr_tco2_hr": expected_cdrr_tco2_hr,
+        "expected_cdrr_tco2_hr": eff_expected,
         "mean_net_error_tco2_hr": err,
     }
 
@@ -166,13 +197,14 @@ def build_hourly_cdrr_chart(
     hourly_df: pl.DataFrame,
     *,
     expected_cdrr_tco2_hr: float | None = None,
+    ground_truth_df: pl.DataFrame | None = None,
     title: str = "Hourly CDRR (Φ_lat & Φ_net) by Ordered ErrorBar Severity",
 ) -> alt.LayerChart | alt.FacetChart:
-    """Build Panel 1: hourly lateral & storage-adjusted CDRR with ErrorBar color/shape encoding."""
+    """Build Panel 1: hourly lateral & net CDRR with ErrorBar color/shape encoding."""
     clean = _sanitize_for_altair(hourly_df)
     marker_df = clean.with_columns(
         pl.coalesce(
-            pl.col("storage_adjusted_cdrr_tco2_hr"),
+            pl.col("net_cdrr_tco2_hr"),
             pl.col("lateral_cdrr_tco2_hr"),
             pl.lit(0.0),
         ).alias("marker_y")
@@ -193,7 +225,7 @@ def build_hourly_cdrr_chart(
             tooltip=[
                 alt.Tooltip("period_start:T", title="Period (UTC)"),
                 alt.Tooltip("lateral_cdrr_tco2_hr:Q", format=".2f", title="Lateral Φ_lat"),
-                alt.Tooltip("storage_adjusted_cdrr_tco2_hr:Q", format=".2f", title="Net Φ_net"),
+                alt.Tooltip("net_cdrr_tco2_hr:Q", format=".2f", title="Net Φ_net"),
                 alt.Tooltip("error_bar:N", title="ErrorBar"),
             ],
         )
@@ -204,9 +236,25 @@ def build_hourly_cdrr_chart(
         .mark_line(color="#1f3b5c", strokeWidth=2.2)
         .encode(
             x=alt.X("period_start:T", title="UTC Period Start"),
-            y=alt.Y("storage_adjusted_cdrr_tco2_hr:Q", title="CDRR (tCO₂ / hr)"),
+            y=alt.Y("net_cdrr_tco2_hr:Q", title="CDRR (tCO₂ / hr)"),
         )
     )
+
+    point_tooltips = [
+        alt.Tooltip("period_start:T", title="Period (UTC)"),
+        alt.Tooltip("error_bar:N", title="ErrorBar"),
+        alt.Tooltip("lateral_cdrr_tco2_hr:Q", format=".2f", title="Φ_lat (tCO₂/hr)"),
+        alt.Tooltip("storage_flux_tco2_hr:Q", format=".2f", title="Φ_stor (tCO₂/hr)"),
+        alt.Tooltip("net_cdrr_tco2_hr:Q", format=".2f", title="Φ_net (tCO₂/hr)"),
+        alt.Tooltip("n_asvs_total:Q", title="ASVs Total"),
+        alt.Tooltip("n_asvs_hull:Q", title="ASVs on Hull"),
+        alt.Tooltip("wind_dir_delta_deg:Q", format=".1f", title="Δθ Wind (°)"),
+        alt.Tooltip("max_co2_sensor_diff_ppm:Q", format=".2f", title="Max ΔCO₂ (ppm)"),
+    ]
+    if "mean_transit_hours" in hourly_df.columns:
+        point_tooltips.append(alt.Tooltip("mean_transit_hours:Q", format=".2f", title="Mean Transit τ (hr)"))
+    if "is_startup_backfilled" in hourly_df.columns:
+        point_tooltips.append(alt.Tooltip("is_startup_backfilled:N", title="Startup Backfilled"))
 
     error_points = (
         alt.Chart(marker_df)
@@ -226,22 +274,27 @@ def build_hourly_cdrr_chart(
                 scale=alt.Scale(domain=ERROR_BAR_DOMAIN, range=ERROR_BAR_SHAPES),
                 sort=ERROR_BAR_DOMAIN,
             ),
-            tooltip=[
-                alt.Tooltip("period_start:T", title="Period (UTC)"),
-                alt.Tooltip("error_bar:N", title="ErrorBar"),
-                alt.Tooltip("lateral_cdrr_tco2_hr:Q", format=".2f", title="Φ_lat (tCO₂/hr)"),
-                alt.Tooltip("storage_flux_tco2_hr:Q", format=".2f", title="Φ_stor (tCO₂/hr)"),
-                alt.Tooltip("storage_adjusted_cdrr_tco2_hr:Q", format=".2f", title="Φ_net (tCO₂/hr)"),
-                alt.Tooltip("n_asvs_total:Q", title="ASVs Total"),
-                alt.Tooltip("n_asvs_hull:Q", title="ASVs on Hull"),
-                alt.Tooltip("wind_dir_delta_deg:Q", format=".1f", title="Δθ Wind (°)"),
-                alt.Tooltip("max_co2_sensor_diff_ppm:Q", format=".2f", title="Max ΔCO₂ (ppm)"),
-            ],
+            tooltip=point_tooltips,
         )
     )
 
     layers: list[alt.Chart] = [zero_rule, lat_line, net_line, error_points]
-    if expected_cdrr_tco2_hr is not None and math.isfinite(expected_cdrr_tco2_hr):
+    if ground_truth_df is not None and ground_truth_df.height > 0:
+        gt_clean = _sanitize_for_altair(ground_truth_df.select(["period_start", "expected_cdrr_tco2_hr"]))
+        gt_line = (
+            alt.Chart(gt_clean)
+            .mark_line(color="#2ca02c", strokeDash=[6, 4], strokeWidth=1.9)
+            .encode(
+                x=alt.X("period_start:T", title="UTC Period Start"),
+                y=alt.Y("expected_cdrr_tco2_hr:Q", title="CDRR (tCO₂ / hr)"),
+                tooltip=[
+                    alt.Tooltip("period_start:T", title="Period (UTC)"),
+                    alt.Tooltip("expected_cdrr_tco2_hr:Q", format=".2f", title="Ground Truth CDRR"),
+                ],
+            )
+        )
+        layers.append(gt_line)
+    elif expected_cdrr_tco2_hr is not None and math.isfinite(expected_cdrr_tco2_hr):
         gt_rule = (
             alt.Chart(pl.DataFrame({"y": [float(expected_cdrr_tco2_hr)]}))
             .mark_rule(color="#2ca02c", strokeDash=[6, 4], strokeWidth=1.8)
@@ -329,6 +382,14 @@ def build_polygon_flux_map(
                 title="Outward Flux (tCO₂/hr)",
             ),
         ]
+        if "lagrangian_cdrr_tco2_hr" in edges_p.columns:
+            edge_tooltips.append(
+                alt.Tooltip("lagrangian_cdrr_tco2_hr:Q", format=".2f", title="Lagrangian Edge CDRR (tCO₂/hr)")
+            )
+        if "edge_mean_transit_hours" in edges_p.columns:
+            edge_tooltips.append(
+                alt.Tooltip("edge_mean_transit_hours:Q", format=".2f", title="Edge Mean Transit (hr)")
+            )
 
         if finite_edges.height > 0:
             # Hull perimeter segments colored by outward edge flux (blue = inflow, red = outflow)
@@ -550,7 +611,7 @@ def build_storage_cancellation_chart(
     w_clean = _sanitize_for_altair(window_summary_df)
 
     joined = h_clean.join(
-        w_clean.select(["period_start", "mean_storage_adjusted_cdrr_tco2_hr"]),
+        w_clean.select(["period_start", "mean_net_cdrr_tco2_hr"]),
         on="period_start",
         how="left",
     )
@@ -560,15 +621,15 @@ def build_storage_cancellation_chart(
             "period_start",
             pl.col("lateral_cdrr_tco2_hr").alias("Lateral Φ_lat"),
             pl.col("storage_flux_tco2_hr").alias("Storage Φ_stor"),
-            pl.col("storage_adjusted_cdrr_tco2_hr").alias("Storage-Adjusted Φ_net"),
-            pl.col("mean_storage_adjusted_cdrr_tco2_hr").alias("Rolling τ_win Mean Φ_net"),
+            pl.col("net_cdrr_tco2_hr").alias("Net Φ_net"),
+            pl.col("mean_net_cdrr_tco2_hr").alias("Rolling τ_win Mean Φ_net"),
         ]
     ).unpivot(index="period_start", variable_name="component", value_name="flux_tco2_hr")
 
     comp_domain = [
         "Lateral Φ_lat",
         "Storage Φ_stor",
-        "Storage-Adjusted Φ_net",
+        "Net Φ_net",
         "Rolling τ_win Mean Φ_net",
     ]
     comp_colors = ["#1f77b4", "#ff7f0e", "#2ca02c", "#9467bd"]
@@ -594,7 +655,7 @@ def build_storage_cancellation_chart(
         )
     )
     top_panel = (zero_rule + flux_lines).properties(
-        title="Storage-Term Cancellation: Lateral vs. Storage vs. Net CDRR",
+        title="Flux Decomposition: Lateral, Storage, Net & Rolling Mean CDRR",
         width=760,
         height=260,
     )
@@ -719,3 +780,210 @@ def build_co2_sensor_comparison_chart(
     )
 
     return alt.vconcat(top_panel, bottom_panel)
+
+
+def build_method_comparison_chart(
+    comparison: MethodComparisonResult,
+    *,
+    scope: Literal["post_warmup", "full_duration"] = "post_warmup",
+) -> alt.VConcatChart:
+    """Build Panel 5: head-to-head Wind-Travel-Time vs. Column-Storage comparison & residuals."""
+    wtt_res = comparison.wtt_strict if scope == "post_warmup" else comparison.wtt_backfill
+    wtt_label = "Wind-Travel-Time (Strict)" if scope == "post_warmup" else "Wind-Travel-Time (Startup Backfill)"
+
+    wtt_h = _sanitize_for_altair(wtt_res.hourly)
+    stor_h = _sanitize_for_altair(comparison.column_storage.hourly)
+
+    # Align Column-Storage strictly to non-warmup hours when scope == "post_warmup"
+    if scope == "post_warmup" and wtt_h.height > 0:
+        valid_mask = wtt_h.select(["period_start", pl.col("net_cdrr_tco2_hr").is_not_null().alias("_wtt_ok")])
+        stor_top = (
+            stor_h.join(valid_mask, on="period_start", how="left")
+            .with_columns(
+                pl.when(pl.col("_wtt_ok")).then(pl.col("net_cdrr_tco2_hr")).otherwise(None).alias("net_cdrr_tco2_hr")
+            )
+            .drop("_wtt_ok")
+        )
+    else:
+        stor_top = stor_h
+
+    series_frames: list[pl.DataFrame] = [
+        wtt_h.select(
+            [
+                "period_start",
+                pl.lit(wtt_label).alias("method_label"),
+                pl.col("net_cdrr_tco2_hr").alias("cdrr_tco2_hr"),
+            ]
+        ),
+        stor_top.select(
+            [
+                "period_start",
+                pl.lit("Column Storage").alias("method_label"),
+                pl.col("net_cdrr_tco2_hr").alias("cdrr_tco2_hr"),
+            ]
+        ),
+    ]
+    method_domain = [wtt_label, "Column Storage"]
+    method_colors = ["#1f3b5c", "#d95f02"]
+    method_dashes = [[1, 0], [5, 3]]
+
+    has_gt = comparison.ground_truth is not None and comparison.ground_truth.height > 0
+    if has_gt and comparison.ground_truth is not None:
+        gt_clean = _sanitize_for_altair(comparison.ground_truth.select(["period_start", "expected_cdrr_tco2_hr"]))
+        if scope == "post_warmup" and wtt_h.height > 0:
+            gt_top = (
+                gt_clean.join(
+                    wtt_h.select(["period_start", pl.col("net_cdrr_tco2_hr").is_not_null().alias("_wtt_ok")]),
+                    on="period_start",
+                    how="left",
+                )
+                .with_columns(
+                    pl.when(pl.col("_wtt_ok"))
+                    .then(pl.col("expected_cdrr_tco2_hr"))
+                    .otherwise(None)
+                    .alias("expected_cdrr_tco2_hr")
+                )
+                .drop("_wtt_ok")
+            )
+        else:
+            gt_top = gt_clean
+        series_frames.append(
+            gt_top.select(
+                [
+                    "period_start",
+                    pl.lit("Ground Truth").alias("method_label"),
+                    pl.col("expected_cdrr_tco2_hr").alias("cdrr_tco2_hr"),
+                ]
+            )
+        )
+        method_domain.append("Ground Truth")
+        method_colors.append("#2ca02c")
+        method_dashes.append([6, 4])
+
+    comp_long = pl.concat(series_frames, how="vertical")
+    zero_rule = alt.Chart(pl.DataFrame({"y": [0.0]})).mark_rule(color="#888888", strokeDash=[3, 3]).encode(y="y:Q")
+    comp_lines = (
+        alt.Chart(comp_long)
+        .mark_line(strokeWidth=2.2)
+        .encode(
+            x=alt.X("period_start:T", title=""),
+            y=alt.Y("cdrr_tco2_hr:Q", title="Net CDRR (tCO₂ / hr)"),
+            color=alt.Color(
+                "method_label:N",
+                title="Estimator",
+                scale=alt.Scale(domain=method_domain, range=method_colors),
+                sort=method_domain,
+            ),
+            strokeDash=alt.StrokeDash(
+                "method_label:N",
+                legend=None,
+                scale=alt.Scale(domain=method_domain, range=method_dashes),
+            ),
+            tooltip=[
+                alt.Tooltip("period_start:T", title="Period (UTC)"),
+                alt.Tooltip("method_label:N", title="Estimator"),
+                alt.Tooltip("cdrr_tco2_hr:Q", format=".2f", title="Net CDRR (tCO₂/hr)"),
+            ],
+        )
+    )
+
+    top_layers: list[alt.Chart] = [zero_rule, comp_lines]
+    if scope == "full_duration" and "is_startup_backfilled" in wtt_h.columns:
+        backfilled_pts = wtt_h.filter(pl.col("is_startup_backfilled") & pl.col("net_cdrr_tco2_hr").is_not_null())
+        if backfilled_pts.height > 0:
+            top_layers.append(
+                alt.Chart(backfilled_pts)
+                .mark_point(filled=True, size=65, color="#ff7f0e", shape="triangle-up")
+                .encode(
+                    x="period_start:T",
+                    y="net_cdrr_tco2_hr:Q",
+                    tooltip=[
+                        alt.Tooltip("period_start:T", title="Backfilled Startup Hour"),
+                        alt.Tooltip("net_cdrr_tco2_hr:Q", format=".2f", title="Backfilled CDRR (tCO₂/hr)"),
+                    ],
+                )
+            )
+
+    scope_title = "Post-Warmup Science Hours" if scope == "post_warmup" else "Full Duration (with Startup Backfill)"
+    top_panel = alt.layer(*top_layers).properties(
+        title=f"Method Comparison ({scope_title}): Wind-Travel-Time vs. Column Storage",
+        width=760,
+        height=260,
+    )
+
+    if has_gt and comparison.ground_truth is not None:
+        gt_base = _sanitize_for_altair(comparison.ground_truth.select(["period_start", "expected_cdrr_tco2_hr"]))
+        res_frames = [
+            wtt_h.select(["period_start", "net_cdrr_tco2_hr"])
+            .join(gt_base, on="period_start", how="inner")
+            .select(
+                [
+                    "period_start",
+                    pl.lit(wtt_label).alias("diag_method"),
+                    (pl.col("net_cdrr_tco2_hr") - pl.col("expected_cdrr_tco2_hr")).alias("residual_tco2_hr"),
+                ]
+            ),
+            stor_top.select(["period_start", "net_cdrr_tco2_hr"])
+            .join(gt_base, on="period_start", how="inner")
+            .select(
+                [
+                    "period_start",
+                    pl.lit("Column Storage").alias("diag_method"),
+                    (pl.col("net_cdrr_tco2_hr") - pl.col("expected_cdrr_tco2_hr")).alias("residual_tco2_hr"),
+                ]
+            ),
+        ]
+        res_long = pl.concat(res_frames, how="vertical")
+        res_lines = (
+            alt.Chart(res_long)
+            .mark_line(strokeWidth=1.9)
+            .encode(
+                x=alt.X("period_start:T", title="UTC Period Start"),
+                y=alt.Y("residual_tco2_hr:Q", title="Error (Est − GT, tCO₂/hr)"),
+                color=alt.Color(
+                    "diag_method:N",
+                    legend=None,
+                    scale=alt.Scale(domain=[wtt_label, "Column Storage"], range=["#1f3b5c", "#d95f02"]),
+                ),
+                strokeDash=alt.StrokeDash(
+                    "diag_method:N",
+                    legend=None,
+                    scale=alt.Scale(domain=[wtt_label, "Column Storage"], range=[[1, 0], [5, 3]]),
+                ),
+                tooltip=[
+                    alt.Tooltip("period_start:T", title="Period (UTC)"),
+                    alt.Tooltip("diag_method:N", title="Estimator"),
+                    alt.Tooltip("residual_tco2_hr:Q", format=".2f", title="Residual (tCO₂/hr)"),
+                ],
+            )
+        )
+        bottom_panel = (zero_rule + res_lines).properties(
+            title="Hourly Estimation Residual (Estimated Net CDRR − Enclosed Ocean Ground Truth)",
+            width=760,
+            height=180,
+        )
+    else:
+        transit_src = (
+            wtt_h
+            if "mean_transit_hours" in wtt_h.columns
+            else wtt_h.with_columns(pl.lit(None, dtype=pl.Float64).alias("mean_transit_hours"))
+        )
+        bottom_panel = (
+            alt.Chart(transit_src)
+            .mark_line(strokeWidth=2.0, color="#1f3b5c")
+            .encode(
+                x=alt.X("period_start:T", title="UTC Period Start"),
+                y=alt.Y("mean_transit_hours:Q", title="Mean Transit τ (hr)"),
+                tooltip=[
+                    alt.Tooltip("period_start:T", title="Period (UTC)"),
+                    alt.Tooltip("mean_transit_hours:Q", format=".2f", title="Mean Transit τ (hr)"),
+                ],
+            )
+            .properties(
+                title="WTT Parcel Mean Wind Transit Time Across Hull τ (hr)",
+                width=760,
+                height=180,
+            )
+        )
+
+    return alt.vconcat(top_panel, bottom_panel).resolve_scale(color="independent")  # ty: ignore[invalid-explicit-return]

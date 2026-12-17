@@ -678,10 +678,14 @@ class TestDegenerateGeometryAndInsufficientInputs:
         res_empty = compute_period_flux([], 1000.0)
         assert res_empty.error_bar is ErrorBar.INSUFFICIENT_ASVS
         assert math.isnan(res_empty.lateral_cdrr_tco2_hr)
+        assert math.isnan(res_empty.origin_lat_deg)
+        assert math.isnan(res_empty.origin_lon_deg)
 
         res_one = compute_period_flux(obs[:1], 1000.0)
         assert res_one.error_bar is ErrorBar.INSUFFICIENT_ASVS
         assert math.isnan(res_one.lateral_cdrr_tco2_hr)
+        assert math.isfinite(res_one.origin_lat_deg)
+        assert math.isfinite(res_one.origin_lon_deg)
 
         for bad_mblh in (0.0, -50.0, float("nan")):
             res_bad_mblh = compute_period_flux(obs, bad_mblh)

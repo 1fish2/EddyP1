@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import numpy as np
@@ -30,6 +30,7 @@ from perimeter_flux.geodesy import (
     project_latlon_to_local_en,
 )
 from perimeter_flux.sample_data import ACAPULCO_EDDY_VERTICES
+from perimeter_flux.simulator import simulate_multiday_eddy_benchmark
 
 SCENARIO_NAMES: tuple[str, ...] = (
     "steady_drawdown",
@@ -41,6 +42,8 @@ SCENARIO_NAMES: tuple[str, ...] = (
     "dual_co2_sensor_fault",
     "degraded_geometry_and_outages",
     "combined_showcase",
+    "multiday_ship_upwind",
+    "multiday_ship_interior",
 )
 
 _DEFAULT_START = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
@@ -79,6 +82,7 @@ class ScenarioMetadata:
     start_time: datetime
     n_hours: int
     seed: int
+    ground_truth_hourly: pl.DataFrame | None = field(default=None, compare=False)
 
 
 def _prepare_frame(
@@ -159,7 +163,7 @@ def _scenario_steady_drawdown(
     seed: int,
     vertices: Sequence[tuple[float, float]],
 ) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
-    n_hours = 12
+    n_hours = 24
     xy_m, _, _ = _prepare_frame(vertices)
     u_wind, v_wind = 6.5, -2.0
     gx, gy = -1.2e-5, 0.3e-5
@@ -204,7 +208,7 @@ def _scenario_two_asv_diamond(
     vertices: Sequence[tuple[float, float]],
 ) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
     """Two-ASV upwind/downwind deployment extrapolated via a symmetric 4-vertex diamond."""
-    n_hours = 12
+    n_hours = 24
     idx_a = 1 if len(vertices) >= 5 else 0
     idx_b = (idx_a + len(vertices) // 2) % len(vertices)
     pair_vertices = (vertices[idx_a], vertices[idx_b])
@@ -266,7 +270,7 @@ def _scenario_async_sailboat_motion(
     seed: int,
     vertices: Sequence[tuple[float, float]],
 ) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
-    n_hours = 12
+    n_hours = 24
     rng = np.random.default_rng(seed)
     xy_base, origin_lat_deg, origin_lon_deg = _prepare_frame(vertices)
     u_mean, v_mean = 6.5, -2.0
@@ -693,6 +697,64 @@ def _scenario_combined_showcase(
     return _build_asv_df(rows), met_df, meta
 
 
+def _scenario_multiday_ship_upwind(
+    start_time: datetime,
+    seed: int,
+    vertices: Sequence[tuple[float, float]],
+) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
+    n_hours = 96
+    asv_df, met_df, gt_df = simulate_multiday_eddy_benchmark(
+        n_hours=n_hours,
+        seed=seed,
+        vertices=vertices,
+        start_time=start_time,
+        ship_track="upwind",
+    )
+    meta = ScenarioMetadata(
+        name="multiday_ship_upwind",
+        description=(
+            "96-hour 2D MBL simulation with changing winds, evolving MBLH, synoptic fronts, "
+            "and 3 upwind passing diesel ships (hours 12, 42, 72)."
+        ),
+        expected_cdrr_tco2_hr=None,
+        expected_error_bars=(ErrorBar.STABLE,),
+        start_time=start_time,
+        n_hours=n_hours,
+        seed=seed,
+        ground_truth_hourly=gt_df,
+    )
+    return asv_df, met_df, meta
+
+
+def _scenario_multiday_ship_interior(
+    start_time: datetime,
+    seed: int,
+    vertices: Sequence[tuple[float, float]],
+) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
+    n_hours = 96
+    asv_df, met_df, gt_df = simulate_multiday_eddy_benchmark(
+        n_hours=n_hours,
+        seed=seed,
+        vertices=vertices,
+        start_time=start_time,
+        ship_track="interior",
+    )
+    meta = ScenarioMetadata(
+        name="multiday_ship_interior",
+        description=(
+            "96-hour 2D MBL simulation with changing winds, evolving MBLH, synoptic fronts, "
+            "and 3 interior passing diesel ships emitting inside the eddy perimeter."
+        ),
+        expected_cdrr_tco2_hr=None,
+        expected_error_bars=(ErrorBar.STABLE,),
+        start_time=start_time,
+        n_hours=n_hours,
+        seed=seed,
+        ground_truth_hourly=gt_df,
+    )
+    return asv_df, met_df, meta
+
+
 _SCENARIO_BUILDERS = {
     "steady_drawdown": _scenario_steady_drawdown,
     "two_asv_diamond": _scenario_two_asv_diamond,
@@ -703,6 +765,8 @@ _SCENARIO_BUILDERS = {
     "dual_co2_sensor_fault": _scenario_dual_co2_sensor_fault,
     "degraded_geometry_and_outages": _scenario_degraded_geometry_and_outages,
     "combined_showcase": _scenario_combined_showcase,
+    "multiday_ship_upwind": _scenario_multiday_ship_upwind,
+    "multiday_ship_interior": _scenario_multiday_ship_interior,
 }
 
 

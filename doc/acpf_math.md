@@ -3,7 +3,7 @@
 This document is the persistent mathematical reference for the EddyP1 Atmospheric CO₂ Perimeter Flux (ACPF) analysis pipeline. All symbols are globally unique across sections (zero symbol collisions) and are cataloged in [symbols.md](symbols.md). Each implementation module mirrors the relevant equations and glossary entries inline next to its algorithm stage.
 
 - **Scope distinction**: This file specifies **post-collection mathematical formulations, coordinate transformations, quality-assurance rules, and software analysis refinements** applied to collected telemetry. Companion field experiment design and pre-collection signal-to-noise factors (eddy selection, fleet sizing, ASV positioning, gas drying, and calibration protocols) are documented in [measurement.md](measurement.md), and general scientific/oceanographic background is in [science_background.md](science_background.md).
-- **Reference methodology**: Fiekowsky, P., Vijay, A., & Jami, A. (2026), *Measuring large-scale mCDR using a novel Atmospheric CO₂ Perimeter Flux (ACPF) method*, Frontiers in Climate, DOI `10.3389/fclim.2026.1941538`.
+- **Reference methodology**: Fiekowsky, P., Vijay, A., & Jami, A. (2026), *Measuring large-scale mCDR using a novel Atmospheric CO₂ Perimeter Flux (ACPF) method*, Frontiers in Climate, DOI [10.3389/fclim.2026.1941538](https://www.frontiersin.org/journals/climate/articles/10.3389/fclim.2026.1941538/full#fig1).
 
 ---
 
@@ -15,7 +15,7 @@ ACPF quantifies ocean carbon uptake from the atmosphere above an intervention zo
 
 #### 1. Atmospheric control-volume mass balance & Divergence Theorem
 
-Consider an atmospheric box extending horizontally over the sea-surface polygon $\Omega$ (area $A _ {\text{hull}}$, boundary $\partial \Omega$) and vertically from the ocean surface (`z = 0`) to the capping inversion at the Marine Boundary Layer Height $(z = H _ {\text{MBL}})$. When vertical exchange across the capping inversion is negligible and dry-air CO₂ mole fraction $c$ and horizontal wind $\mathbf{w}$ are vertically uniform across the well-mixed layer, integrating three-dimensional mass conservation over $[0,\thinspace H _ {\text{MBL}}]$ and applying Green's / Gauss's Divergence Theorem reduces the net surface Carbon Dioxide Removal Rate (CDRR, $\Phi _ {\text{net}}$, positive into the ocean) to a 1D closed perimeter line integral plus an Eulerian column storage rate:
+Consider an atmospheric box extending horizontally over the sea-surface polygon $\Omega$ (area $A _ {\text{hull}}$, boundary $\partial \Omega$) and vertically from the ocean surface (`z = 0`) to the capping inversion at the Marine Boundary Layer Height $(z = H _ {\text{MBL}})$. Integrating three-dimensional mass conservation over $[0,\thinspace H _ {\text{MBL}}]$ and applying Green's / Gauss's Divergence Theorem relates the net surface Carbon Dioxide Removal Rate (CDRR, $\Phi _ {\text{net}}$, positive into the ocean) either to a 1D instantaneous perimeter line integral plus an Eulerian column storage rate (Stage 3E) or, along air-mass streamlines (Stage 3L, default), to the Lagrangian upwind-to-downwind concentration deficit integrated over curved wind back-trajectories:
 
 $$
 \Phi _ {\text{net}} = -\gamma _ {\text{unit}}\thinspace \kappa _ {\text{CO} _ 2}\thinspace H _ {\text{eff}} \oint _ {\partial \Omega} (c - c _ {\text{ref}})(\mathbf{w} \cdot \hat{\mathbf{n}})\thinspace dl - \gamma _ {\text{unit}}\thinspace \kappa _ {\text{CO} _ 2}\thinspace A _ {\text{hull}}\thinspace H _ {\text{eff}}\thinspace \frac{d\bar{c} _ {\text{box}}}{dt}
@@ -90,9 +90,11 @@ flowchart LR
     A["Raw Async ASV Telemetry\n(Polars DataFrame)"] --> B["Stage 1: Temporal Alignment\n(ECEF + u,v + CO2 Interval Integral)"]
     M["MBLH & Met Series\n(H_MBL, optional T_air, P_atm, w_ext)"] --> B
     B --> C["Stage 2: Per-Period Kernel\n(WGS84 ENU + ConvexHull + Edge Flux)"]
-    C --> D["Stage 3: Multi-Period Orchestration\n(Storage Term, ErrorBar QA, Rolling τ_win)"]
-    D --> E["Hourly Polars Table +\nPer-Edge & Aligned-ASV Tables"]
+    C --> D["Stage 3L / 3E: Cross-Period Net CDRR\n(Wind-Travel-Time [default] or Storage, QA, τ_win)"]
+    D --> E["Hourly Polars Table (net_cdrr_tco2_hr) +\nPer-Edge & Aligned-ASV Tables"]
 ```
+
+Both cross-period estimators output method-agnostic `net_cdrr_tco2_hr` and `net_cdrr_tco2_km2_hr` columns controlled by `ACPFConfig.flux_method` (`FluxMethod.WIND_TRAVEL_TIME` default vs. `FluxMethod.COLUMN_STORAGE`), and `compare_flux_methods` evaluates both side-by-side over strict `post_warmup` science hours and optional `full_duration` diagnostic backfill windows.
 
 - **Stage 1 (`resample.py`)**: Aligns asynchronous ASV telemetry onto a uniform UTC time grid (default 1 hr step) using time-weighted interval integration of a pluggable per-ASV interpolant (`InterpolationMethod`), re-projects averaged ECEF positions onto the WGS 84 sea-level ellipsoid, and computes sailboat wind constancy and frame-invariant ASV drift speed diagnostics.
 - **Stage 2 (`flux.py` + `geodesy.py`)**: Projects each period's valid ASVs to a local WGS 84 East-North tangent plane, constructs the CCW `scipy.spatial.ConvexHull` anchored at the alphabetically smallest hull `asv_id`, reconciles dual CO₂ sensors, and integrates lateral CO₂ perimeter flux with hydrostatic column scaling.
@@ -425,11 +427,48 @@ $$
 
 ---
 
-## 6. Stage 3: Multi-Period Continuity, Storage Term & Quality Classification (`pipeline.py`)
+## 6. Stage 3: Cross-Period Flux Estimators, Warm-Up & Quality Classification (`pipeline.py`, `lagrangian.py`)
 
-### 6.1 Column Storage Term & Storage-Adjusted CDRR
+### 6.1 Stage 3L: Lagrangian Wind-Travel-Time Streamtube Estimator (Default)
 
-Across a ~200 km eddy at 5–10 m s⁻¹ wind, an air mass takes 6–13 hours to transit from the upwind to downwind perimeter. Ignoring top-of-MBL entrainment and holding column air mass quasi-steady over step $k$, integral mass conservation over effective volume $V _ {\text{eff},k} = A _ {\text{hull},k} H _ {\text{eff},k}$ gives:
+Unlike an Eulerian storage box that relies on point ASVs to capture spatially sharp plumes inside an ~200 km ring (`Pe ≫ 1`, weak along-wind mixing), the Lagrangian estimator pairs each downwind outflow sub-segment directly with its time-lagged upwind inflow parcel traced backward along historical perimeter winds.
+
+#### 1. Downwind-edge streamtube quadrature & Divergence Theorem equivalence
+
+In period $k$, select all downwind convex-hull edges $(\mathbf{w} _ k \cdot \hat{\mathbf{n}} _ e > 0)$. Project all hull vertices onto the cross-wind axis orthogonal to $\mathbf{w} _ k$ to obtain shadow knots dividing edge $e$ at every upwind/downwind vertex ray boundary, and map $N _ {\text{quad}} = 4$ Gauss-Legendre quadrature points $s _ q \in (0, 1)$ with normalized weights $\omega _ {\text{quad},q}$ $(\sum _ q \omega _ {\text{quad},q} = 1)$ along each sub-segment. Splitting at shadow knots removes cross-vertex boundary slope kinks, guaranteeing exact area closure (where $\sum _ e (\mathbf{w} _ k \cdot \hat{\mathbf{n}} _ e) L _ e \sum _ q \omega _ {\text{quad},q} \tau _ q = A _ {\text{hull},k}$ under steady uniform wind on stationary hulls) and exact equivalence to the Divergence Theorem on any steady linear gradient.
+
+#### 2. 100% perimeter-ASV piecewise-historical curved back-trajectories
+
+Trajectories use strictly perimeter-ASV period-mean winds $\mathbf{w} _ {\text{traj},m} = \bar{\mathbf{w}} _ m$ (switching to $\mathbf{w} _ {\text{ext},m}$ only under `WindMode.EXTERNAL`), projecting every historical hull $\Omega _ m$ into Period $k$'s shared local ENU frame $(\phi _ {0,k}, \lambda _ {0,k})$ (`is_same_origin = True` whenever $(\phi _ {0,m}, \lambda _ {0,m})$ matches Period $k$ to preserve flat diamond vertices without geodesic chord-shortening). Starting from $\mathbf{p} _ {\text{exit}}(q) = (1 - s _ q)\mathbf{v} _ {e,0} + s _ q \mathbf{v} _ {e,1}$ at $t _ {\text{mid},k} = t _ k + 0.5\Delta t$, step backward across adjacent intervals $[t _ {\text{mid},m-1},\thinspace t _ {\text{mid},m}]$:
+
+$$
+\mathbf{x}(\alpha) = \mathbf{x} _ {\text{curr}} - \alpha\thinspace \Delta t _ m\thinspace \bar{\mathbf{w}} _ m, \qquad \bar{\mathbf{w}} _ m = \frac{\mathbf{w} _ {\text{traj},m} + \mathbf{w} _ {\text{traj},m-1}}{2}, \qquad \alpha \in [0, 1]
+$$
+
+On Period $k$ itself, if a shallow grazing flank edge has $\mathbf{w} _ {\text{traj},k} \cdot \hat{\mathbf{n}} _ e > 0$ while $\bar{\mathbf{w}} _ k \cdot \hat{\mathbf{n}} _ e \le 0$, backward motion uses the smooth quadratic curve $\mathbf{x}(\alpha) = \mathbf{x} _ {\text{curr}} - \Delta t _ k (\alpha \mathbf{w} _ {\text{traj},k} + \frac{1}{2}\alpha^2(\mathbf{w} _ {\text{traj},k-1} - \mathbf{w} _ {\text{traj},k}))$ scanned across interior extrema so valid flank arcs exit cleanly rather than triggering a false calm cutoff. On stationary constant-wind segments, the ray-polygon exit uses exact halfplane ratios; on moving or curved segments, the first crossing of $(1 - \alpha)d _ {\Omega,m}(\mathbf{x}) + \alpha\thinspace d _ {\Omega,m-1}(\mathbf{x}) = 0$ is located by 44–52-step bisection, yielding upwind position $\mathbf{x} _ {\text{up}}(q)$ and entry time $t _ {\text{up}}(q) = t _ {\text{mid},k} - \tau _ q$. Linear boundary CO₂ interpolation on the nearest edge of $\Omega _ m$ blended across $[m - 1, m]$ yields $c _ {\text{up}}(q)$. Any ray whose transit exceeds $\tau _ {\max}$ (default 36 hr) or encounters zero wind aborts Period $k$ to `NaN` with `UNSTABLE_WIND_OR_MBLH`.
+
+#### 3. Trajectory-averaged column scaling & net CDRR
+
+Let $M _ {\text{col},m} = \kappa _ {\text{CO} _ 2,m}\thinspace H _ {\text{eff},m}$ be the air-column CO₂ mass factor per ppm. Integrating trapezoidally along $[t _ {\text{up}}(q),\thinspace t _ {\text{mid},k}]$ defines transit-averaged scaling $\overline{M} _ {\text{col}}(q) = \frac{1}{\tau _ q}\int _ {t _ {\text{up}}(q)}^{t _ {\text{mid},k}} M _ {\text{col}}(t)\thinspace dt$ and cross-eddy net CDRR (with downwind edge concentration $c _ {\text{down}}(q) = (1 - s _ q)c _ {e,0} + s _ q c _ {e,1}$):
+
+$$
+\Phi _ {\text{net},k} = \gamma _ {\text{unit}} \sum _ {\mathbf{w} _ k \cdot \hat{\mathbf{n}} _ e > 0} (\mathbf{w} _ k \cdot \hat{\mathbf{n}} _ e)\thinspace L _ e \sum _ q \omega _ {\text{quad},q}\thinspace \overline{M} _ {\text{col}}(q)\thinspace \bigl(c _ {\text{up}}(q) - c _ {\text{down}}(q)\bigr)
+$$
+
+#### 4. Strict warm-up vs. per-period-only startup backfill
+
+When any quadrature ray reaches $t _ 0$ while still inside $\Omega _ 0$ (where $t _ \text{up} < t _ 0$), air-mass upwind observations do not yet exist:
+
+- **Strict warm-up (`startup_backfill_window=None`, default)**: Period $k$ returns `net_cdrr_tco2_hr = NaN` and `is_startup_backfilled = False`, preserving Period $k$'s native Stage 2/3A `error_bar` (for uncontaminated scientific output).
+- **Diagnostic startup backfill (`startup_backfill_window = τ_backfill`)**: Pre- $t _ 0$ concentration is clamped to the arithmetic mean of $\mathbf{x} _ {\text{up}}$ evaluated across valid periods in $[t _ 0,\thinspace t _ 0 + \tau _ {\text{backfill}})$. Only periods with $\tau _ q > t _ {\text{mid},k} - t _ 0$ set `is_startup_backfilled = True` and elevate `error_bar` to at least `ErrorBar.UNSTABLE_WIND_OR_MBLH`; subsequent post-warmup hours retain uncontaminated `ErrorBar` values.
+
+#### 5. Forward transit QA propagation
+
+Over `[t_up, t_mid,k]`, Period $k$ inherits `UNSTABLE_WIND_OR_MBLH` if any traversed historical interval flagged intra-period or inter-period wind/MBLH instability (`period_unstable[m]`, even if masked at period $m$ by an unrelated ASV's sensor discrepancy), `TWO_ASV_EXTRAPOLATED` if any traversed hull was extrapolated, and `CO2_SENSOR_DISCREPANCY` only if Period $k$ itself or the upwind boundary edge vertices interpolated at $\mathbf{x} _ {\text{up}}(q)$ are sensor-flagged.
+
+### 6.2 Stage 3E: Eulerian Column-Storage Estimator (Optional / Benchmark)
+
+Retained under `FluxMethod.COLUMN_STORAGE` for head-to-head comparison against historical Eulerian estimates. Across effective volume $V _ {\text{eff},k} = A _ {\text{hull},k} H _ {\text{eff},k}$:
 
 $$
 \Phi _ {\text{net},k} = \Phi _ {\text{lat},k} + \Phi _ {\text{stor},k}, \qquad \psi _ {\text{net},k} = \frac{\Phi _ {\text{net},k}}{A _ {\text{hull},k} \times 10^{-6}}
@@ -454,22 +493,29 @@ When a synoptic front raises background CO₂ entering the upwind boundary (yiel
 
 - *Active-subset sensitivity note*: Because $\bar{c} _ {\text{box},k}$ currently averages over whichever $N _ {\text{tot},k}$ ASVs are valid in period $k$, an ASV dropping out or returning between `k - 1` and `k + 1` can shift $\bar{c} _ {\text{box}}$ via spatial gradient aliasing (tracked in Section 7.1 for common-subset differencing and Voronoi area weighting).
 
-### 6.2 Multi-Period Trailing-Window Aggregation $(\tau _ {\text{win}})$
+### 6.3 96-Hour Hybrid 2D Plume-in-Grid (PinG) Benchmark (`simulator.py`)
+
+To validate both estimators against continuous ground truth without inverse-crime circularity, `simulate_multiday_eddy_benchmark` solves 2D dry-air CO₂ transport over a 640 km × 640 km MBL grid (129 × 129 nodes, 5 km resolution, 300 s substep after 12 hr spin-up) with changing winds, evolving MBLH, synoptic background fronts, asynchronous 6-DOF vessel sampling, and 3 passing diesel ships (hours 12, 42, 72; cadence 30 hr ≤ 32 hr):
+
+- **Ocean drawdown anomaly**: Semi-Lagrangian cubic back-advection plus explicit 5-point eddy diffusion $(K _ h = 300\text{ m}^2\text{ s}^{-1})$ and Wanninkhof wind-squared uptake $\psi _ {\text{ocean}}(x, y, t) = \psi _ {\text{ref}} (s / 7)^2 \phi _ {\text{patch}}(x, y)$ (enclosed ground-truth CDRR integrated over the hourly rotating hull).
+- **Sub-grid Gaussian ship puffs**: Released every 600 s along upwind (`160 km` upstream) or interior tracks with expanding horizontal variance $\sigma^2(t _ {\text{age}})$ and vertical mixing thickness $h _ {\text{mix}}(t _ {\text{age}}) \le H _ {\text{eff}}$, tracking true interior exhaust emissions $\Phi _ {\text{ship}}$ separately for interior tracks.
+
+### 6.4 Multi-Period Trailing-Window Aggregation $(\tau _ {\text{win}})$
 
 For each period timestamp $t _ k$, `summarize_window` evaluates the trailing half-open window $(t _ k - \tau _ {\text{win}},\thinspace t _ k]$ against a chosen maximum severity threshold $E _ {\max}$ (`max_error_bar`, default `ErrorBar.UNSTABLE_WIND_OR_MBLH`). Let $E _ m$ denote period $m$'s assigned `error_bar` severity, and define two index subsets within the window:
 
 - $\mathcal{K} _ {\text{valid}} = \lbrace m : E _ m \le E _ {\max} \text{ and } \Phi _ {\text{lat},m} \text{ finite} \rbrace$ (reported as `n_periods_valid`).
-- $\mathcal{K} _ {\text{net}} \subseteq \mathcal{K} _ {\text{valid}}$, retaining only periods where $\Phi _ {\text{stor},m}$ is also finite (excludes isolated single valid periods where $\Phi _ {\text{stor},m}$ is `NaN`).
+- $\mathcal{K} _ {\text{net}} \subseteq \mathcal{K} _ {\text{valid}}$, retaining only periods where `net_cdrr_tco2_hr` $(\Phi _ {\text{net},m})$ is also finite (excluding Stage 3L warm-up periods and Stage 3E isolated valid periods).
 
-Window-mean lateral, storage, and storage-adjusted removal rates are computed over their respective finite valid subsets (returning `NaN` when the subset is empty), while `worst_error_bar` reports the maximum `ErrorBar` across *all* `n_periods_total` rows in the window:
+Window-mean lateral, storage, and net removal rates (`mean_net_cdrr_tco2_hr`) are computed over their respective finite valid subsets (returning `NaN` when the subset is empty), while `worst_error_bar` reports the maximum `ErrorBar` across *all* `n_periods_total` rows in the window:
 
 $$
 \overline{\Phi} _ {\text{lat}}(\tau _ {\text{win}}) = \frac{1}{\lvert \mathcal{K} _ {\text{valid}} \rvert} \sum _ {m \in \mathcal{K} _ {\text{valid}}} \Phi _ {\text{lat},m}, \qquad \overline{\Phi} _ {\text{net}}(\tau _ {\text{win}}) = \frac{1}{\lvert \mathcal{K} _ {\text{net}} \rvert} \sum _ {m \in \mathcal{K} _ {\text{net}}} \Phi _ {\text{net},m}
 $$
 
-- *Additivity & telescoping conditions*: When no isolated single valid periods occur inside the window $(\mathcal{K} _ {\text{net}} = \mathcal{K} _ {\text{valid}})$, $\overline{\Phi} _ {\text{net}} = \overline{\Phi} _ {\text{lat}} + \overline{\Phi} _ {\text{stor}}$ holds identically; if isolated valid periods exist, the lateral mean includes them while the storage and net means average over $\mathcal{K} _ {\text{net}}$. Over long **contiguous, unfiltered** runs $(\tau _ {\text{win}} \gg \Delta t)$ with quasi-steady column factor $\kappa _ {\text{CO} _ 2,m} A _ {\text{hull},m} H _ {\text{eff},m}$, the discrete storage sum telescopes to boundary terms and decays as $O(1/\tau _ {\text{win}})$; if `ErrorBar` filtering excises intermediate unstable periods (such as a frontal ramp), exact telescoping is broken and residual storage sums should be inspected alongside the lateral mean.
+- *Additivity & telescoping conditions*: Under `COLUMN_STORAGE`, when no isolated single valid periods occur inside the window $(\mathcal{K} _ {\text{net}} = \mathcal{K} _ {\text{valid}})$, $\overline{\Phi} _ {\text{net}} = \overline{\Phi} _ {\text{lat}} + \overline{\Phi} _ {\text{stor}}$ holds identically and discrete storage sums telescope as $O(1/\tau _ {\text{win}})$ across contiguous runs; under `WIND_TRAVEL_TIME`, $\overline{\Phi} _ {\text{net}}(\tau _ {\text{win}})$ averages non-warmup post-transit periods directly.
 
-### 6.3 Ordered `ErrorBar` Enumeration & Precedence
+### 6.5 Ordered `ErrorBar` Enumeration & Precedence
 
 Each period receives a single ordered `ErrorBar` category (`StrEnum` backed by Polars `pl.Enum`), ordered from lowest to highest uncertainty. When multiple conditions trigger in period $k$, the **highest-severity** level wins while all underlying numeric diagnostics remain in flat columns:
 

@@ -16,12 +16,14 @@ from perimeter_flux.config import (
     DEFAULT_MAX_EXTRAPOLATED_WIND_ANGLE_DEG,
     DEFAULT_MAX_INTERP_GAP,
     DEFAULT_MAX_MBLH_REL_CHANGE,
+    DEFAULT_MAX_TRANSIT_TIME,
     DEFAULT_MAX_WIND_DIR_CHANGE_DEG,
     DEFAULT_MAX_WIND_SPEED_REL_CHANGE,
     DEFAULT_MIN_HULL_AREA_M2,
     DEFAULT_MIN_HULL_COMPACTNESS,
     DEFAULT_MIN_WIND_CONSTANCY,
     DEFAULT_P_ATM_PA,
+    DEFAULT_STREAMTUBE_QUAD_ORDER,
     DEFAULT_T_AIR_K,
     DEFAULT_TIME_INTERVAL,
     DRY_AIR_GAS_CONSTANT,
@@ -38,6 +40,7 @@ from perimeter_flux.config import (
     WGS84_SEMI_MAJOR_M,
     ACPFConfig,
     ErrorBar,
+    FluxMethod,
     InterpolationMethod,
     WindMode,
     is_pseudo_asv_id,
@@ -51,6 +54,8 @@ class TestConstants:
         assert DEFAULT_TIME_INTERVAL == timedelta(hours=1)
         assert DEFAULT_MAX_INTERP_GAP == timedelta(hours=3)
         assert DEFAULT_MAX_INTERP_GAP == 3 * DEFAULT_TIME_INTERVAL
+        assert DEFAULT_MAX_TRANSIT_TIME == timedelta(hours=36)
+        assert DEFAULT_STREAMTUBE_QUAD_ORDER == 4
 
     def test_wgs84_constants(self):
         assert WGS84_SEMI_MAJOR_M == 6_378_137.0
@@ -132,6 +137,17 @@ class TestModeEnums:
         assert WindMode.EXTERNAL == "external"
         assert WindMode.PER_ASV == "per_asv"
         assert WindMode("uniform_mean") is WindMode.UNIFORM_MEAN
+
+    def test_flux_method_members(self):
+        assert issubclass(FluxMethod, StrEnum)
+        assert list(FluxMethod) == [
+            FluxMethod.WIND_TRAVEL_TIME,
+            FluxMethod.COLUMN_STORAGE,
+        ]
+        assert FluxMethod.WIND_TRAVEL_TIME == "wind_travel_time"
+        assert FluxMethod.COLUMN_STORAGE == "column_storage"
+        assert FluxMethod("wind_travel_time") is FluxMethod.WIND_TRAVEL_TIME
+        assert FluxMethod("column_storage") is FluxMethod.COLUMN_STORAGE
 
 
 class TestErrorBar:
@@ -256,6 +272,9 @@ class TestACPFConfig:
         assert cfg.max_interp_gap == DEFAULT_MAX_INTERP_GAP
         assert cfg.interpolation_method is InterpolationMethod.LINEAR
         assert cfg.wind_mode is WindMode.UNIFORM_MEAN
+        assert cfg.flux_method is FluxMethod.WIND_TRAVEL_TIME
+        assert cfg.max_transit_time == DEFAULT_MAX_TRANSIT_TIME
+        assert cfg.startup_backfill_window is None
         assert cfg.min_hull_area_m2 == DEFAULT_MIN_HULL_AREA_M2
         assert cfg.min_hull_compactness == DEFAULT_MIN_HULL_COMPACTNESS
         assert cfg.max_co2_sensor_diff_ppm == DEFAULT_MAX_CO2_SENSOR_DIFF_PPM
@@ -309,6 +328,15 @@ class TestACPFConfig:
         cfg_strict_constancy = ACPFConfig(min_wind_constancy=1.0)
         assert cfg_strict_constancy.min_wind_constancy == 1.0
 
+        cfg_lag = ACPFConfig(
+            flux_method=FluxMethod.COLUMN_STORAGE,
+            max_transit_time=timedelta(hours=24),
+            startup_backfill_window=timedelta(hours=2),
+        )
+        assert cfg_lag.flux_method is FluxMethod.COLUMN_STORAGE
+        assert cfg_lag.max_transit_time == timedelta(hours=24)
+        assert cfg_lag.startup_backfill_window == timedelta(hours=2)
+
     @pytest.mark.parametrize(
         "kwargs",
         [
@@ -316,6 +344,10 @@ class TestACPFConfig:
             {"time_interval": timedelta(minutes=-10)},
             {"max_interp_gap": timedelta(0)},
             {"max_interp_gap": timedelta(seconds=-1)},
+            {"max_transit_time": timedelta(0)},
+            {"max_transit_time": timedelta(hours=-1)},
+            {"startup_backfill_window": timedelta(0)},
+            {"startup_backfill_window": timedelta(minutes=-30)},
             {"min_hull_area_m2": 0.0},
             {"min_hull_area_m2": -100.0},
             {"min_hull_area_m2": float("nan")},
@@ -370,6 +402,9 @@ class TestACPFConfig:
             {"max_interp_gap": 10800},
             {"interpolation_method": "linear"},
             {"wind_mode": "uniform_mean"},
+            {"flux_method": "wind_travel_time"},
+            {"max_transit_time": 36.0},
+            {"startup_backfill_window": 2.0},
         ],
     )
     def test_invalid_types_raise_type_error(self, kwargs):

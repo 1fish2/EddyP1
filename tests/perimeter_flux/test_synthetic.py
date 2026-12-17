@@ -8,7 +8,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from perimeter_flux.config import ErrorBar, is_pseudo_asv_id
+from perimeter_flux.config import ACPFConfig, ErrorBar, FluxMethod, is_pseudo_asv_id
 from perimeter_flux.pipeline import compute_acpf
 from perimeter_flux.sample_data import ACAPULCO_EDDY_VERTICES, IDL_EQUATOR_EDDY_VERTICES
 from perimeter_flux.synthetic import (
@@ -30,7 +30,7 @@ EXPECTED_ASV_COLUMNS = {
 
 
 class TestSyntheticRegistryAndSchemas:
-    """Verify all 7 scenarios exist, obey Polars schemas, use Oshen1..6, and are deterministic."""
+    """Verify all 11 scenarios exist, obey Polars schemas, use Oshen1..N, and are deterministic."""
 
     def test_expected_scenario_names_present(self):
         assert set(SCENARIO_NAMES) == {
@@ -43,6 +43,8 @@ class TestSyntheticRegistryAndSchemas:
             "dual_co2_sensor_fault",
             "degraded_geometry_and_outages",
             "combined_showcase",
+            "multiday_ship_upwind",
+            "multiday_ship_interior",
         }
 
     @pytest.mark.parametrize("scenario_name", SCENARIO_NAMES)
@@ -52,6 +54,9 @@ class TestSyntheticRegistryAndSchemas:
 
         assert isinstance(meta1, ScenarioMetadata)
         assert meta1 == meta2
+        if meta1.ground_truth_hourly is not None:
+            assert meta2.ground_truth_hourly is not None
+            assert meta1.ground_truth_hourly.equals(meta2.ground_truth_hourly)
         assert asv1.equals(asv2)
         assert met1.equals(met2)
 
@@ -91,17 +96,23 @@ class TestSyntheticPhysicsAndTargets:
         assert meta.expected_cdrr_tco2_hr is not None
         assert meta.expected_cdrr_tco2_hr > 0.0
 
-        res = compute_acpf(asv_df, met_df)
-        assert res.hourly.height == meta.n_hours
-        assert set(res.hourly["error_bar"].to_list()) == {ErrorBar.STABLE.value}
+        res_wtt = compute_acpf(asv_df, met_df)
+        assert res_wtt.hourly.height == meta.n_hours
+        assert set(res_wtt.hourly["error_bar"].to_list()) == {ErrorBar.STABLE.value}
 
         np.testing.assert_allclose(
-            res.hourly["lateral_cdrr_tco2_hr"].to_numpy(),
+            res_wtt.hourly["lateral_cdrr_tco2_hr"].to_numpy(),
             meta.expected_cdrr_tco2_hr,
             rtol=1e-9,
         )
+        wtt_net = res_wtt.hourly["net_cdrr_tco2_hr"].to_numpy()
+        valid_wtt = np.isfinite(wtt_net)
+        assert np.count_nonzero(valid_wtt) >= 12
+        np.testing.assert_allclose(wtt_net[valid_wtt], meta.expected_cdrr_tco2_hr, rtol=1e-9)
+
+        res_stor = compute_acpf(asv_df, met_df, config=ACPFConfig(flux_method=FluxMethod.COLUMN_STORAGE))
         np.testing.assert_allclose(
-            res.hourly["storage_adjusted_cdrr_tco2_hr"].to_numpy(),
+            res_stor.hourly["net_cdrr_tco2_hr"].to_numpy(),
             meta.expected_cdrr_tco2_hr,
             rtol=1e-9,
         )
@@ -116,14 +127,16 @@ class TestSyntheticPhysicsAndTargets:
         assert meta.expected_cdrr_tco2_hr is not None
         assert meta.expected_cdrr_tco2_hr > 0.0
 
-        res = compute_acpf(asv_df, met_df)
-        assert res.hourly.height == meta.n_hours
-        assert set(res.hourly["error_bar"].to_list()) == {ErrorBar.TWO_ASV_EXTRAPOLATED.value}
-        assert (res.hourly["n_asvs_total"] == 2).all()
-        assert (res.hourly["n_asvs_hull"] == 4).all()
+        res_wtt = compute_acpf(asv_df, met_df)
+        assert res_wtt.hourly.height == meta.n_hours
+        assert set(res_wtt.hourly["error_bar"].to_list()) == {ErrorBar.TWO_ASV_EXTRAPOLATED.value}
+        assert (res_wtt.hourly["n_asvs_total"] == 2).all()
+        assert (res_wtt.hourly["n_asvs_hull"] == 4).all()
 
         pseudo_ids = (
-            res.aligned_asvs.filter(pl.col("asv_id").map_elements(is_pseudo_asv_id, return_dtype=pl.Boolean))["asv_id"]
+            res_wtt.aligned_asvs.filter(pl.col("asv_id").map_elements(is_pseudo_asv_id, return_dtype=pl.Boolean))[
+                "asv_id"
+            ]
             .unique()
             .sort()
             .to_list()
@@ -131,12 +144,18 @@ class TestSyntheticPhysicsAndTargets:
         assert pseudo_ids == ["*Oshen1-Oshen2", "*Oshen2-Oshen1"]
 
         np.testing.assert_allclose(
-            res.hourly["lateral_cdrr_tco2_hr"].to_numpy(),
+            res_wtt.hourly["lateral_cdrr_tco2_hr"].to_numpy(),
             meta.expected_cdrr_tco2_hr,
             rtol=1e-9,
         )
+        wtt_net = res_wtt.hourly["net_cdrr_tco2_hr"].to_numpy()
+        valid_wtt = np.isfinite(wtt_net)
+        assert np.count_nonzero(valid_wtt) >= 12
+        np.testing.assert_allclose(wtt_net[valid_wtt], meta.expected_cdrr_tco2_hr, rtol=1e-9)
+
+        res_stor = compute_acpf(asv_df, met_df, config=ACPFConfig(flux_method=FluxMethod.COLUMN_STORAGE))
         np.testing.assert_allclose(
-            res.hourly["storage_adjusted_cdrr_tco2_hr"].to_numpy(),
+            res_stor.hourly["net_cdrr_tco2_hr"].to_numpy(),
             meta.expected_cdrr_tco2_hr,
             rtol=1e-9,
         )
@@ -165,14 +184,20 @@ class TestSyntheticPhysicsAndTargets:
         asv_df, met_df, meta = generate_scenario("synoptic_front_storage")
         assert meta.expected_cdrr_tco2_hr == 0.0
 
-        res = compute_acpf(asv_df, met_df)
-        lat = res.hourly["lateral_cdrr_tco2_hr"].to_numpy()
-        net = res.hourly["storage_adjusted_cdrr_tco2_hr"].to_numpy()
+        res_stor = compute_acpf(asv_df, met_df, config=ACPFConfig(flux_method=FluxMethod.COLUMN_STORAGE))
+        lat = res_stor.hourly["lateral_cdrr_tco2_hr"].to_numpy()
+        net_stor = res_stor.hourly["net_cdrr_tco2_hr"].to_numpy()
 
         max_lat = float(np.nanmax(np.abs(lat)))
-        max_net = float(np.nanmax(np.abs(net)))
+        max_net_stor = float(np.nanmax(np.abs(net_stor)))
         assert max_lat > 100.0  # Strong transient fake uptake spike during front passage
-        assert max_net < 0.15 * max_lat  # Storage term cancels > 85% of transient spike
+        assert max_net_stor < 0.15 * max_lat  # Storage term cancels > 85% of transient spike
+
+        res_wtt = compute_acpf(asv_df, met_df)
+        net_wtt = res_wtt.hourly["net_cdrr_tco2_hr"].to_numpy()
+        valid_wtt = np.isfinite(net_wtt)
+        assert np.any(valid_wtt)
+        assert float(np.max(np.abs(net_wtt[valid_wtt]))) < 0.15 * max_lat
 
     @pytest.mark.parametrize(
         "scenario_name",
@@ -181,6 +206,8 @@ class TestSyntheticPhysicsAndTargets:
             "dual_co2_sensor_fault",
             "degraded_geometry_and_outages",
             "combined_showcase",
+            "multiday_ship_upwind",
+            "multiday_ship_interior",
         ],
     )
     def test_scenarios_trigger_all_expected_error_bar_categories(self, scenario_name: str):
@@ -206,9 +233,10 @@ class TestSyntheticPhysicsAndTargets:
         asv_df_7, met_df, meta = generate_scenario("sharp_front_7asv")
         assert meta.expected_cdrr_tco2_hr == 0.0
 
-        res_7 = compute_acpf(asv_df_7, met_df)
+        stor_cfg = ACPFConfig(flux_method=FluxMethod.COLUMN_STORAGE)
+        res_7 = compute_acpf(asv_df_7, met_df, config=stor_cfg)
         # Perimeter-only 6-ASV comparison (excluding interior Oshen7)
-        res_6 = compute_acpf(asv_df_7.filter(pl.col("asv_id") != "Oshen7"), met_df)
+        res_6 = compute_acpf(asv_df_7.filter(pl.col("asv_id") != "Oshen7"), met_df, config=stor_cfg)
 
         assert (res_7.hourly["n_asvs_total"] == 7).all()
         assert (res_7.hourly["n_asvs_hull"] == 6).all()
@@ -225,16 +253,18 @@ class TestSyntheticPhysicsAndTargets:
 
         # Adding interior Oshen7 improves box-mean CO2 sampling and lowers peak residual |Phi_net|
         max_lat = float(np.nanmax(np.abs(res_7.hourly["lateral_cdrr_tco2_hr"].to_numpy())))
-        max_net_7 = float(np.nanmax(np.abs(res_7.hourly["storage_adjusted_cdrr_tco2_hr"].to_numpy())))
-        max_net_6 = float(np.nanmax(np.abs(res_6.hourly["storage_adjusted_cdrr_tco2_hr"].to_numpy())))
+        max_net_7 = float(np.nanmax(np.abs(res_7.hourly["net_cdrr_tco2_hr"].to_numpy())))
+        max_net_6 = float(np.nanmax(np.abs(res_6.hourly["net_cdrr_tco2_hr"].to_numpy())))
         assert max_lat > 100.0
         assert max_net_7 < max_net_6
 
     def test_degraded_geometry_includes_interior_asv_and_outages(self):
         asv_df, met_df, _ = generate_scenario("degraded_geometry_and_outages")
-        res = compute_acpf(asv_df, met_df)
-
-        # Exercise interior Oshen5: 6 total ASVs with 5 on hull
-        interior_hours = res.hourly.filter((pl.col("n_asvs_total") == 6) & (pl.col("n_asvs_hull") == 5))
-        assert interior_hours.height > 0
-        assert (interior_hours["error_bar"] == ErrorBar.STABLE.value).all()
+        for cfg in (
+            ACPFConfig(flux_method=FluxMethod.WIND_TRAVEL_TIME),
+            ACPFConfig(flux_method=FluxMethod.COLUMN_STORAGE),
+        ):
+            res = compute_acpf(asv_df, met_df, config=cfg)
+            interior_hours = res.hourly.filter((pl.col("n_asvs_total") == 6) & (pl.col("n_asvs_hull") == 5))
+            assert interior_hours.height > 0
+            assert (interior_hours["error_bar"] == ErrorBar.STABLE.value).all()

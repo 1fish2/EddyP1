@@ -42,20 +42,32 @@ The Atmospheric CO₂ Perimeter Flux (ACPF) method described in:
 
 ## Instructions
 
+### Set up
+
 * `uv sync` # Create or update a Python virtual environment in the `.venv` folder and
   install/update all the library and tool dependencies listed in `pyproject.toml`.
 * `uv sync --no-dev` # Create a production-only environment without dev dependencies.
 * Launching PyCharm should notice the virtual environment and offer to use it. If PyCharm is already running, click the Python Interpreter selector in the bottom-right status bar. Built-in PyCharm terminal windows will automatically activate the virtual environment.
-* `uv run pytest` # Run all the unit tests; add `-v` for verbose output.
+
+### Run Tests
+
+* `uv run pytest` # Run the unit tests. Add `-v` for verbose output.
+  * `uv run pytest tests/perimeter_flux/test_simulator.py -v` # Run the 96-hour benchmarks and verify the results.
 * `uv run ty check` or `uv run ty check src` # Run the `ty` type checker.
 * `uv run ruff check .` # Run the `ruff` lint checker.
 * `uv run ruff check --fix .` # Run `ruff` and auto-fix safe issues.
 * `uv run ruff format --check .` # Check Python code formatting without modifying files.
 * `uv run ruff format .` # Check Python code and fix formatting.
 * `uv run marimo check notebooks` # Check the notebooks.
-* `uv run marimo run notebooks/acpf_exploration.py` # Run a Marimo notebook. Better yet, run in PyCharm, VS Code, or Antigravity IDE with the Marimo plugin.
 * `uv run rumdl check` # Lint-check markdown files.
 * `./scripts/check_math.py` # Check the math expressions in Markdown files for portability.
+
+### Explore
+
+* `uv run marimo run notebooks/acpf_exploration.py` # Run the ACPF-exploration Marimo notebook. Or run it in PyCharm, VS Code, or Antigravity IDE with the Marimo plugin.
+  * View the outputs across 5 panels.
+  * Select `multiday_ship_upwind` or `multiday_ship_interior` in the Scenario dropdown if you want to examine the 96-hour benchmark comparing the wind-travel-time estimator against the column-storage estimator.
+  * Select `Strict Warm-Up (Science Default)` for the normal science-mode computation vs. `4 hr Startup Backfill (Diagnostics)` for the diagnostic mode that estimates CO2 that blew in before the (simulated) measurement stated.
 
 ## Components TODO
 

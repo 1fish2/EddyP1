@@ -18,8 +18,11 @@ import polars as pl
 # ---------------------------------------------------------------------------
 # Δt          : duration of one discrete aggregation period (default 1 hr = 3600 s)
 # Δt_gap,max  : maximum raw telemetry gap bridged by interpolation (default 3 Δt)
+# τ_transit   : maximum Lagrangian parcel transit time cutoff (default 36 hr)
 DEFAULT_TIME_INTERVAL: timedelta = timedelta(hours=1)
 DEFAULT_MAX_INTERP_GAP: timedelta = 3 * DEFAULT_TIME_INTERVAL
+DEFAULT_MAX_TRANSIT_TIME: timedelta = timedelta(hours=36)
+DEFAULT_STREAMTUBE_QUAD_ORDER: int = 4
 
 # ---------------------------------------------------------------------------
 # WGS 84 Ellipsoid Constants (doc/acpf_math.md Section 2.2)
@@ -97,6 +100,13 @@ class WindMode(StrEnum):
     UNIFORM_MEAN = "uniform_mean"
     EXTERNAL = "external"
     PER_ASV = "per_asv"
+
+
+class FluxMethod(StrEnum):
+    """Cross-period atmospheric mass-balance formulation for net surface CDRR."""
+
+    WIND_TRAVEL_TIME = "wind_travel_time"
+    COLUMN_STORAGE = "column_storage"
 
 
 class ErrorBar(StrEnum):
@@ -179,6 +189,9 @@ class ACPFConfig:
     max_interp_gap: timedelta = DEFAULT_MAX_INTERP_GAP
     interpolation_method: InterpolationMethod = InterpolationMethod.LINEAR
     wind_mode: WindMode = WindMode.UNIFORM_MEAN
+    flux_method: FluxMethod = FluxMethod.WIND_TRAVEL_TIME
+    max_transit_time: timedelta = DEFAULT_MAX_TRANSIT_TIME
+    startup_backfill_window: timedelta | None = None
     min_hull_area_m2: float = DEFAULT_MIN_HULL_AREA_M2
     min_hull_compactness: float = DEFAULT_MIN_HULL_COMPACTNESS
     max_co2_sensor_diff_ppm: float = DEFAULT_MAX_CO2_SENSOR_DIFF_PPM
@@ -209,6 +222,26 @@ class ACPFConfig:
             )
         if not isinstance(self.wind_mode, WindMode):
             raise TypeError(f"wind_mode must be a WindMode enum member, got {type(self.wind_mode).__name__}.")
+        if not isinstance(self.flux_method, FluxMethod):
+            raise TypeError(f"flux_method must be a FluxMethod enum member, got {type(self.flux_method).__name__}.")
+
+        if not isinstance(self.max_transit_time, timedelta):
+            raise TypeError(
+                f"max_transit_time must be a timedelta, got {type(self.max_transit_time).__name__}."
+            )
+        if self.max_transit_time <= timedelta(0):
+            raise ValueError(f"max_transit_time must be > 0, got {self.max_transit_time!r}.")
+
+        if self.startup_backfill_window is not None:
+            if not isinstance(self.startup_backfill_window, timedelta):
+                raise TypeError(
+                    "startup_backfill_window must be a timedelta or None, "
+                    f"got {type(self.startup_backfill_window).__name__}."
+                )
+            if self.startup_backfill_window <= timedelta(0):
+                raise ValueError(
+                    f"startup_backfill_window must be > 0 when set, got {self.startup_backfill_window!r}."
+                )
 
         _validate_positive_finite("min_hull_area_m2", self.min_hull_area_m2)
         _validate_bounded_finite(

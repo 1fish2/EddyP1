@@ -15,6 +15,7 @@ from perimeter_flux.geodesy import (
     enu_rotation_matrix,
     latlon_to_ecef,
     local_en_to_latlon,
+    project_latlon_to_fixed_en,
     project_latlon_to_local_en,
 )
 from perimeter_flux.sample_data import ACAPULCO_EDDY_VERTICES, IDL_EQUATOR_EDDY_VERTICES
@@ -325,6 +326,26 @@ class TestProjectLatLonToLocalEN:
 
         np.testing.assert_allclose(xy_idl_signed, xy_prime, rtol=0.0, atol=1e-7)
         np.testing.assert_allclose(xy_idl_360, xy_prime, rtol=0.0, atol=1e-7)
+
+    def test_project_latlon_to_fixed_en_matches_local_en_and_handles_empty_and_idl(self):
+        lats = np.array([p[0] for p in ACAPULCO_EDDY_VERTICES], dtype=np.float64)
+        lons = np.array([p[1] for p in ACAPULCO_EDDY_VERTICES], dtype=np.float64)
+        xy_local, lat0, lon0 = project_latlon_to_local_en(lats, lons)
+        xy_fixed = project_latlon_to_fixed_en(lats, lons, lat0, lon0)
+        assert xy_fixed.shape == (6, 2)
+        assert xy_fixed.dtype == np.float64
+        assert xy_fixed.flags["C_CONTIGUOUS"]
+        np.testing.assert_allclose(xy_fixed, xy_local, rtol=0.0, atol=1e-12)
+
+        empty_fixed = project_latlon_to_fixed_en([], [], lat0, lon0)
+        assert empty_fixed.shape == (0, 2)
+        assert empty_fixed.dtype == np.float64
+
+        idl_lats = np.array([p[0] for p in IDL_EQUATOR_EDDY_VERTICES], dtype=np.float64)
+        idl_lons = np.array([p[1] for p in IDL_EQUATOR_EDDY_VERTICES], dtype=np.float64)
+        xy_idl_local, idl_lat0, idl_lon0 = project_latlon_to_local_en(idl_lats, idl_lons)
+        xy_idl_fixed = project_latlon_to_fixed_en(idl_lats, idl_lons, idl_lat0, idl_lon0)
+        np.testing.assert_allclose(xy_idl_fixed, xy_idl_local, rtol=0.0, atol=1e-12)
 
 
 class TestLocalENToLatLon:

@@ -1,10 +1,17 @@
 # noinspection GrazieStyle
-"""Stage 3: Multi-period ACPF orchestration, column storage term, QA classification, and window summaries.
+"""Stage 3: Multi-period ACPF orchestration, cross-period flux estimation, QA classification, and window summaries.
 
 Mirrors Section 6 of ``doc/acpf_math.md``:
 
-Eulerian Column Storage & Storage-Adjusted CDRR (Section 6.1)
--------------------------------------------------------------
+Lagrangian Wind-Travel-Time Streamtube Estimator (Section 6.1, Default)
+-----------------------------------------------------------------------
+- Delegated to ``lagrangian.compute_lagrangian_flux_series``; computes
+  ``net_cdrr_tco2_hr`` and ``net_cdrr_tco2_km2_hr`` across downwind streamtubes
+  using 100% perimeter-ASV curved back-trajectories and strict warm-up vs.
+  per-period-only startup backfill.
+
+Eulerian Column Storage Estimator (Section 6.2, Benchmark / Optional)
+---------------------------------------------------------------------
 - ``Phi_stor,k = -gamma_unit * kappa_CO2,k * A_hull,k * H_eff,k * (d c_bar_box / dt)_k``
 - ``Phi_net,k  = Phi_lat,k + Phi_stor,k``
 - ``psi_net,k  = Phi_net,k / (A_hull,k * 1e-6)``
@@ -13,7 +20,7 @@ Eulerian Column Storage & Storage-Adjusted CDRR (Section 6.1)
   whose ``Phi_lat,k`` is finite), one-sided forward/backward differences at run
   endpoints, and ``NaN`` for isolated valid periods.
 
-Inter-Period Stability & Ordered ErrorBar Precedence (Section 6.3)
+Inter-Period Stability & Ordered ErrorBar Precedence (Section 6.5)
 ------------------------------------------------------------------
 - Circular wrap-safe wind shift:
   ``Delta_theta_w,k = atan2(sin(theta_k - theta_{k-1}), cos(theta_k - theta_{k-1}))``
@@ -26,11 +33,12 @@ Inter-Period Stability & Ordered ErrorBar Precedence (Section 6.3)
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 import numpy as np
 import polars as pl
+from numpy.typing import NDArray
 
 from perimeter_flux.config import (
     ERROR_BAR_DTYPE,
@@ -38,6 +46,7 @@ from perimeter_flux.config import (
     MIN_WIND_SPEED_EPS,
     ACPFConfig,
     ErrorBar,
+    FluxMethod,
     WindMode,
 )
 from perimeter_flux.flux import (
@@ -46,6 +55,7 @@ from perimeter_flux.flux import (
     co2_mass_per_ppm_kg_m3,
     compute_period_flux,
 )
+from perimeter_flux.lagrangian import LagrangianEdgeOutput, compute_lagrangian_flux_series
 from perimeter_flux.resample import resample_asv_telemetry, resample_met_series
 
 _DEFAULT_CONFIG = ACPFConfig()
@@ -55,9 +65,12 @@ _HOURLY_SCHEMA = pl.Schema(
         "period_start": pl.Datetime("us", "UTC"),
         "lateral_cdrr_tco2_hr": pl.Float64,
         "storage_flux_tco2_hr": pl.Float64,
-        "storage_adjusted_cdrr_tco2_hr": pl.Float64,
+        "net_cdrr_tco2_hr": pl.Float64,
         "lateral_cdrr_tco2_km2_hr": pl.Float64,
-        "storage_adjusted_cdrr_tco2_km2_hr": pl.Float64,
+        "net_cdrr_tco2_km2_hr": pl.Float64,
+        "mean_transit_hours": pl.Float64,
+        "max_transit_hours": pl.Float64,
+        "is_startup_backfilled": pl.Boolean,
         "error_bar": ERROR_BAR_DTYPE,
         "n_asvs_total": pl.Int64,
         "n_asvs_hull": pl.Int64,
@@ -106,6 +119,9 @@ _EDGES_SCHEMA = pl.Schema(
         "edge_wind_v": pl.Float64,
         "wind_dot_normal_m_s": pl.Float64,
         "edge_outward_flux_tco2_hr": pl.Float64,
+        "lagrangian_cdrr_tco2_hr": pl.Float64,
+        "edge_mean_transit_hours": pl.Float64,
+        "edge_upwind_co2_ppm": pl.Float64,
     }
 )
 
@@ -137,9 +153,27 @@ _WINDOW_SUMMARY_SCHEMA = pl.Schema(
         "n_periods_valid": pl.Int64,
         "mean_lateral_cdrr_tco2_hr": pl.Float64,
         "mean_storage_flux_tco2_hr": pl.Float64,
-        "mean_storage_adjusted_cdrr_tco2_hr": pl.Float64,
-        "mean_storage_adjusted_cdrr_tco2_km2_hr": pl.Float64,
+        "mean_net_cdrr_tco2_hr": pl.Float64,
+        "mean_net_cdrr_tco2_km2_hr": pl.Float64,
         "worst_error_bar": ERROR_BAR_DTYPE,
+    }
+)
+
+
+_METRICS_SCHEMA = pl.Schema(
+    {
+        "scope": pl.String,
+        "method": pl.String,
+        "n_hours": pl.Int64,
+        "n_valid_hours": pl.Int64,
+        "n_backfilled_hours": pl.Int64,
+        "total_cdrr_tco2": pl.Float64,
+        "ground_truth_total_tco2": pl.Float64,
+        "total_cdr_error_tco2": pl.Float64,
+        "total_cdr_error_pct": pl.Float64,
+        "rmse_tco2_hr": pl.Float64,
+        "mae_tco2_hr": pl.Float64,
+        "mean_bias_tco2_hr": pl.Float64,
     }
 )
 
@@ -151,6 +185,35 @@ class ACPFResult:
     hourly: pl.DataFrame
     edges: pl.DataFrame
     aligned_asvs: pl.DataFrame
+
+
+@dataclass(frozen=True, slots=True)
+class MethodBenchmarkMetrics:
+    """Summary accuracy and cumulative CDR metrics for one method and scope."""
+
+    scope: str
+    method: str
+    n_hours: int
+    n_valid_hours: int
+    n_backfilled_hours: int
+    total_cdrr_tco2: float
+    ground_truth_total_tco2: float
+    total_cdr_error_tco2: float
+    total_cdr_error_pct: float
+    rmse_tco2_hr: float
+    mae_tco2_hr: float
+    mean_bias_tco2_hr: float
+
+
+@dataclass(frozen=True, slots=True)
+class MethodComparisonResult:
+    """Side-by-side comparison of strict WTT, backfilled WTT, and column-storage ACPF."""
+
+    wtt_strict: ACPFResult
+    wtt_backfill: ACPFResult
+    column_storage: ACPFResult
+    ground_truth: pl.DataFrame | None
+    metrics_df: pl.DataFrame
 
 
 def _normalize_ts_col(df: pl.DataFrame, col: str) -> pl.DataFrame:
@@ -265,6 +328,7 @@ def compute_acpf_from_aligned(
 
     # Evaluate Stage 2 per period
     stage2_results: list[PeriodFluxResult] = []
+    ext_winds: list[tuple[float, float] | None] = []
     for ts in periods_list:
         met = met_by_period.get(ts)
         if met is None:
@@ -284,6 +348,7 @@ def compute_acpf_from_aligned(
             else:
                 ext_wind = None
 
+        ext_winds.append(ext_wind)
         stage2_results.append(
             compute_period_flux(
                 obs_by_period[ts],
@@ -301,6 +366,7 @@ def compute_acpf_from_aligned(
     wind_speed_rel_delta = np.full(n_periods, nan, dtype=np.float64)
     mblh_rel_delta = np.full(n_periods, nan, dtype=np.float64)
     final_error_bars: list[ErrorBar] = [r.error_bar for r in stage2_results]
+    period_unstable: list[bool] = [r.error_bar is ErrorBar.UNSTABLE_WIND_OR_MBLH for r in stage2_results]
 
     for k in range(1, n_periods):
         if int(periods_us[k] - periods_us[k - 1]) != dt_us:
@@ -351,40 +417,64 @@ def compute_acpf_from_aligned(
                 unstable = True
 
         if unstable:
+            period_unstable[k] = True
             final_error_bars[k] = max(final_error_bars[k], ErrorBar.UNSTABLE_WIND_OR_MBLH)
 
-    # Stage 3B: Eulerian column storage term Phi_stor & storage-adjusted CDRR Phi_net
-    valid_flux = np.array(
-        [math.isfinite(r.lateral_cdrr_tco2_hr) and math.isfinite(r.box_mean_co2_ppm) for r in stage2_results],
-        dtype=bool,
-    )
-    box_co2 = np.array([r.box_mean_co2_ppm for r in stage2_results], dtype=np.float64)
-
+    # Stage 3B: Cross-period net CDRR via Wind-Travel-Time or Eulerian Column Storage
     storage_flux = np.full(n_periods, nan, dtype=np.float64)
-    storage_adj_cdrr = np.full(n_periods, nan, dtype=np.float64)
-    storage_adj_km2 = np.full(n_periods, nan, dtype=np.float64)
+    if config.flux_method is FluxMethod.WIND_TRAVEL_TIME:
+        lag_res = compute_lagrangian_flux_series(
+            periods_us,
+            stage2_results,
+            final_error_bars,
+            ext_winds,
+            config,
+            period_unstable=period_unstable,
+        )
+        net_cdrr = lag_res.net_cdrr_tco2_hr
+        net_km2 = lag_res.net_cdrr_tco2_km2_hr
+        mean_transit_hr = lag_res.mean_transit_hours
+        max_transit_hr = lag_res.max_transit_hours
+        is_startup_backfilled = lag_res.is_startup_backfilled
+        final_error_bars = lag_res.final_error_bars
+        edge_lag_outputs = lag_res.edge_outputs
+    else:
+        valid_flux = np.array(
+            [math.isfinite(r.lateral_cdrr_tco2_hr) and math.isfinite(r.box_mean_co2_ppm) for r in stage2_results],
+            dtype=bool,
+        )
+        box_co2 = np.array([r.box_mean_co2_ppm for r in stage2_results], dtype=np.float64)
 
-    for k in range(n_periods):
-        if not valid_flux[k]:
-            continue
-        prev_ok = k > 0 and valid_flux[k - 1] and int(periods_us[k] - periods_us[k - 1]) == dt_us
-        next_ok = k + 1 < n_periods and valid_flux[k + 1] and int(periods_us[k + 1] - periods_us[k]) == dt_us
-        if prev_ok and next_ok:
-            dc_dt = (box_co2[k + 1] - box_co2[k - 1]) / (2.0 * dt_sec)
-        elif next_ok:
-            dc_dt = (box_co2[k + 1] - box_co2[k]) / dt_sec
-        elif prev_ok:
-            dc_dt = (box_co2[k] - box_co2[k - 1]) / dt_sec
-        else:
-            continue
+        net_cdrr = np.full(n_periods, nan, dtype=np.float64)
+        net_km2 = np.full(n_periods, nan, dtype=np.float64)
+        mean_transit_hr = np.full(n_periods, nan, dtype=np.float64)
+        max_transit_hr = np.full(n_periods, nan, dtype=np.float64)
+        is_startup_backfilled = np.zeros(n_periods, dtype=bool)
+        edge_lag_outputs = [
+            tuple(LagrangianEdgeOutput(nan, nan, nan) for _ in r.edges) for r in stage2_results
+        ]
 
-        r = stage2_results[k]
-        kappa_k = co2_mass_per_ppm_kg_m3(r.t_air_k, r.p_atm_pa)
-        phi_stor = -KG_PER_S_TO_T_PER_HR * kappa_k * r.hull_area_m2 * r.effective_mblh_m * dc_dt
-        phi_net = r.lateral_cdrr_tco2_hr + phi_stor
-        storage_flux[k] = phi_stor
-        storage_adj_cdrr[k] = phi_net
-        storage_adj_km2[k] = phi_net / (r.hull_area_m2 * 1e-6)
+        for k in range(n_periods):
+            if not valid_flux[k]:
+                continue
+            prev_ok = k > 0 and valid_flux[k - 1] and int(periods_us[k] - periods_us[k - 1]) == dt_us
+            next_ok = k + 1 < n_periods and valid_flux[k + 1] and int(periods_us[k + 1] - periods_us[k]) == dt_us
+            if prev_ok and next_ok:
+                dc_dt = (box_co2[k + 1] - box_co2[k - 1]) / (2.0 * dt_sec)
+            elif next_ok:
+                dc_dt = (box_co2[k + 1] - box_co2[k]) / dt_sec
+            elif prev_ok:
+                dc_dt = (box_co2[k] - box_co2[k - 1]) / dt_sec
+            else:
+                continue
+
+            r = stage2_results[k]
+            kappa_k = co2_mass_per_ppm_kg_m3(r.t_air_k, r.p_atm_pa)
+            phi_stor = -KG_PER_S_TO_T_PER_HR * kappa_k * r.hull_area_m2 * r.effective_mblh_m * dc_dt
+            phi_net = r.lateral_cdrr_tco2_hr + phi_stor
+            storage_flux[k] = phi_stor
+            net_cdrr[k] = phi_net
+            net_km2[k] = phi_net / (r.hull_area_m2 * 1e-6)
 
     # Assemble flat Polars DataFrames (hourly, edges, aligned_asvs)
     hourly_df = pl.DataFrame(
@@ -392,9 +482,12 @@ def compute_acpf_from_aligned(
             "period_start": periods_series,
             "lateral_cdrr_tco2_hr": [r.lateral_cdrr_tco2_hr for r in stage2_results],
             "storage_flux_tco2_hr": storage_flux,
-            "storage_adjusted_cdrr_tco2_hr": storage_adj_cdrr,
+            "net_cdrr_tco2_hr": net_cdrr,
             "lateral_cdrr_tco2_km2_hr": [r.lateral_cdrr_tco2_km2_hr for r in stage2_results],
-            "storage_adjusted_cdrr_tco2_km2_hr": storage_adj_km2,
+            "net_cdrr_tco2_km2_hr": net_km2,
+            "mean_transit_hours": mean_transit_hr,
+            "max_transit_hours": max_transit_hr,
+            "is_startup_backfilled": is_startup_backfilled,
             "error_bar": pl.Series(final_error_bars, dtype=ERROR_BAR_DTYPE),
             "n_asvs_total": [r.n_asvs_total for r in stage2_results],
             "n_asvs_hull": [r.n_asvs_hull for r in stage2_results],
@@ -425,8 +518,8 @@ def compute_acpf_from_aligned(
 
     edge_rows: list[dict[str, object]] = []
     asv_detail_rows: list[dict[str, object]] = []
-    for ts, r in zip(periods_list, stage2_results, strict=True):
-        for e in r.edges:
+    for ts, r, lag_edges in zip(periods_list, stage2_results, edge_lag_outputs, strict=True):
+        for e, lag_e in zip(r.edges, lag_edges, strict=True):
             x1_km = e.x1_m * 1e-3
             y1_km = e.y1_m * 1e-3
             x2_km = e.x2_m * 1e-3
@@ -452,6 +545,9 @@ def compute_acpf_from_aligned(
                     "edge_wind_v": e.edge_wind_v,
                     "wind_dot_normal_m_s": e.wind_dot_normal_m_s,
                     "edge_outward_flux_tco2_hr": e.edge_outward_flux_tco2_hr,
+                    "lagrangian_cdrr_tco2_hr": lag_e.lagrangian_cdrr_tco2_hr,
+                    "edge_mean_transit_hours": lag_e.edge_mean_transit_hours,
+                    "edge_upwind_co2_ppm": lag_e.edge_upwind_co2_ppm,
                 }
             )
         for d in r.asv_details:
@@ -507,7 +603,7 @@ def summarize_window(
     """Compute trailing rolling-window summaries over duration ``window_duration`` (tau_win).
 
     Aggregates only periods satisfying ``error_bar <= max_error_bar`` with finite
-    flux values (doc/acpf_math.md Section 6.2), while reporting ``worst_error_bar``
+    flux values (doc/acpf_math.md Section 6.4), while reporting ``worst_error_bar``
     across all periods in each trailing window ``(t - window_duration, t]``.
     """
     if not isinstance(window_duration, timedelta) or window_duration <= timedelta(0):
@@ -524,8 +620,8 @@ def summarize_window(
 
     valid_lat = (pl.col("error_bar") <= max_error_bar) & pl.col("lateral_cdrr_tco2_hr").is_finite()
     valid_stor = valid_lat & pl.col("storage_flux_tco2_hr").is_finite()
-    valid_net = valid_lat & pl.col("storage_adjusted_cdrr_tco2_hr").is_finite()
-    valid_net_km2 = valid_lat & pl.col("storage_adjusted_cdrr_tco2_km2_hr").is_finite()
+    valid_net = valid_lat & pl.col("net_cdrr_tco2_hr").is_finite()
+    valid_net_km2 = valid_lat & pl.col("net_cdrr_tco2_km2_hr").is_finite()
 
     return (
         df.rolling(index_column="period_start", period=window_duration)
@@ -542,17 +638,159 @@ def summarize_window(
             .mean()
             .fill_null(float("nan"))
             .alias("mean_storage_flux_tco2_hr"),
-            pl.col("storage_adjusted_cdrr_tco2_hr")
+            pl.col("net_cdrr_tco2_hr")
             .filter(valid_net)
             .mean()
             .fill_null(float("nan"))
-            .alias("mean_storage_adjusted_cdrr_tco2_hr"),
-            pl.col("storage_adjusted_cdrr_tco2_km2_hr")
+            .alias("mean_net_cdrr_tco2_hr"),
+            pl.col("net_cdrr_tco2_km2_hr")
             .filter(valid_net_km2)
             .mean()
             .fill_null(float("nan"))
-            .alias("mean_storage_adjusted_cdrr_tco2_km2_hr"),
+            .alias("mean_net_cdrr_tco2_km2_hr"),
             pl.col("error_bar").max().alias("worst_error_bar"),
         )
         .cast(_WINDOW_SUMMARY_SCHEMA)
+    )
+
+
+def _compute_scope_metrics(
+    scope: str,
+    method: str,
+    series_vals: NDArray[np.float64],
+    backfilled_mask: NDArray[np.bool_],
+    scope_mask: NDArray[np.bool_],
+    gt_vals: NDArray[np.float64] | None,
+    dt_hr: float,
+) -> dict[str, object]:
+    n_hours = int(np.count_nonzero(scope_mask))
+    finite_in_scope = scope_mask & np.isfinite(series_vals)
+    n_valid = int(np.count_nonzero(finite_in_scope))
+    n_backfilled = int(np.count_nonzero(scope_mask & backfilled_mask))
+    nan = float("nan")
+
+    if n_valid > 0:
+        est_valid = series_vals[finite_in_scope]
+        # Scale mean hourly rate across scope duration if any single hour is missing
+        total_est = float(np.mean(est_valid) * n_hours * dt_hr)
+    else:
+        total_est = nan
+
+    if gt_vals is not None and n_hours > 0:
+        gt_scope_finite = scope_mask & np.isfinite(gt_vals)
+        if np.any(gt_scope_finite):
+            total_gt = float(np.mean(gt_vals[gt_scope_finite]) * n_hours * dt_hr)
+        else:
+            total_gt = nan
+        pair_mask = finite_in_scope & np.isfinite(gt_vals)
+        if np.any(pair_mask):
+            diffs = series_vals[pair_mask] - gt_vals[pair_mask]
+            rmse = float(np.sqrt(np.mean(diffs * diffs)))
+            mae = float(np.mean(np.abs(diffs)))
+            mean_bias = float(np.mean(diffs))
+        else:
+            rmse = nan
+            mae = nan
+            mean_bias = nan
+        total_err = total_est - total_gt if (math.isfinite(total_est) and math.isfinite(total_gt)) else nan
+        total_err_pct = (
+            100.0 * total_err / total_gt
+            if (math.isfinite(total_err) and math.isfinite(total_gt) and abs(total_gt) > 1e-12)
+            else nan
+        )
+    else:
+        total_gt = nan
+        total_err = nan
+        total_err_pct = nan
+        rmse = nan
+        mae = nan
+        mean_bias = nan
+
+    return {
+        "scope": scope,
+        "method": method,
+        "n_hours": n_hours,
+        "n_valid_hours": n_valid,
+        "n_backfilled_hours": n_backfilled,
+        "total_cdrr_tco2": total_est,
+        "ground_truth_total_tco2": total_gt,
+        "total_cdr_error_tco2": total_err,
+        "total_cdr_error_pct": total_err_pct,
+        "rmse_tco2_hr": rmse,
+        "mae_tco2_hr": mae,
+        "mean_bias_tco2_hr": mean_bias,
+    }
+
+
+def compare_flux_methods(
+    asv_telemetry: pl.DataFrame,
+    met_series: pl.DataFrame,
+    *,
+    ground_truth_df: pl.DataFrame | None = None,
+    config: ACPFConfig = _DEFAULT_CONFIG,
+    backfill_window: timedelta = timedelta(hours=2),
+    period_starts: pl.Series | None = None,
+) -> MethodComparisonResult:
+    """Compare strict Wind-Travel-Time, backfilled Wind-Travel-Time, and Column-Storage ACPF."""
+    grid = _infer_period_starts(asv_telemetry, config) if period_starts is None else period_starts
+    if grid.len() == 0:
+        empty = _empty_result()
+        return MethodComparisonResult(
+            wtt_strict=empty,
+            wtt_backfill=empty,
+            column_storage=empty,
+            ground_truth=ground_truth_df,
+            metrics_df=pl.DataFrame(schema=_METRICS_SCHEMA),
+        )
+
+    aligned_asvs = resample_asv_telemetry(asv_telemetry, grid, config=config)
+    aligned_met = resample_met_series(met_series, grid, config=config)
+
+    cfg_strict = replace(config, flux_method=FluxMethod.WIND_TRAVEL_TIME, startup_backfill_window=None)
+    cfg_backfill = replace(config, flux_method=FluxMethod.WIND_TRAVEL_TIME, startup_backfill_window=backfill_window)
+    cfg_stor = replace(config, flux_method=FluxMethod.COLUMN_STORAGE, startup_backfill_window=None)
+
+    wtt_strict = compute_acpf_from_aligned(aligned_asvs, aligned_met, config=cfg_strict)
+    wtt_backfill = compute_acpf_from_aligned(aligned_asvs, aligned_met, config=cfg_backfill)
+    column_storage = compute_acpf_from_aligned(aligned_asvs, aligned_met, config=cfg_stor)
+
+    n_rows = wtt_strict.hourly.height
+    dt_hr = config.time_interval.total_seconds() / 3600.0
+    if ground_truth_df is not None and ground_truth_df.height > 0:
+        gt_norm = _normalize_ts_col(ground_truth_df, "period_start").select(
+            ["period_start", "expected_cdrr_tco2_hr"]
+        )
+        gt_aligned = wtt_strict.hourly.select("period_start").join(gt_norm, on="period_start", how="left")
+        gt_vals = gt_aligned["expected_cdrr_tco2_hr"].cast(pl.Float64).fill_null(float("nan")).to_numpy()
+        gt_out: pl.DataFrame | None = gt_aligned
+    else:
+        gt_vals = None
+        gt_out = ground_truth_df
+
+    strict_vals = wtt_strict.hourly["net_cdrr_tco2_hr"].to_numpy()
+    bf_vals = wtt_backfill.hourly["net_cdrr_tco2_hr"].to_numpy()
+    bf_flags = wtt_backfill.hourly["is_startup_backfilled"].to_numpy()
+    stor_vals = column_storage.hourly["net_cdrr_tco2_hr"].to_numpy()
+    lat_vals = column_storage.hourly["lateral_cdrr_tco2_hr"].to_numpy()
+    no_bf = np.zeros(n_rows, dtype=bool)
+
+    post_mask = np.isfinite(strict_vals)
+    full_mask = np.ones(n_rows, dtype=bool)
+
+    rows = [
+        _compute_scope_metrics("post_warmup", "wind_travel_time", strict_vals, no_bf, post_mask, gt_vals, dt_hr),
+        _compute_scope_metrics("post_warmup", "column_storage", stor_vals, no_bf, post_mask, gt_vals, dt_hr),
+        _compute_scope_metrics("post_warmup", "lateral_only", lat_vals, no_bf, post_mask, gt_vals, dt_hr),
+        _compute_scope_metrics(
+            "full_duration", "wind_travel_time_backfill", bf_vals, bf_flags, full_mask, gt_vals, dt_hr
+        ),
+        _compute_scope_metrics("full_duration", "column_storage", stor_vals, no_bf, full_mask, gt_vals, dt_hr),
+        _compute_scope_metrics("full_duration", "lateral_only", lat_vals, no_bf, full_mask, gt_vals, dt_hr),
+    ]
+    return MethodComparisonResult(
+        wtt_strict=wtt_strict,
+        wtt_backfill=wtt_backfill,
+        column_storage=column_storage,
+        ground_truth=gt_out,
+        metrics_df=pl.DataFrame(rows, schema=_METRICS_SCHEMA),
     )

@@ -129,6 +129,8 @@ class PeriodFluxResult:
     n_asvs_total: int
     n_asvs_hull: int
     hull_start_asv_id: str | None
+    origin_lat_deg: float
+    origin_lon_deg: float
     hull_area_m2: float
     hull_perimeter_m: float
     hull_compactness: float
@@ -357,6 +359,8 @@ def compute_period_flux(
             n_asvs_total=n_total,
             n_asvs_hull=0,
             hull_start_asv_id=None,
+            origin_lat_deg=origin_lat_deg,
+            origin_lon_deg=origin_lon_deg,
             hull_area_m2=hull_area_m2,
             hull_perimeter_m=hull_perimeter_m,
             hull_compactness=hull_compactness,
@@ -665,6 +669,8 @@ def compute_period_flux(
         n_asvs_total=n_total,
         n_asvs_hull=n_hull,
         hull_start_asv_id=hull_start_asv_id,
+        origin_lat_deg=origin_lat_deg,
+        origin_lon_deg=origin_lon_deg,
         hull_area_m2=hull_area_m2,
         hull_perimeter_m=hull_perimeter_m,
         hull_compactness=hull_compactness,

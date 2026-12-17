@@ -8,7 +8,7 @@ app = marimo.App(
 )
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _():
     import math
     import sys
@@ -25,6 +25,7 @@ def _():
     from perimeter_flux.charts import (
         build_co2_sensor_comparison_chart,
         build_hourly_cdrr_chart,
+        build_method_comparison_chart,
         build_polygon_flux_map,
         build_sensor_reliability_table,
         build_storage_cancellation_chart,
@@ -34,10 +35,11 @@ def _():
     from perimeter_flux.config import (
         ACPFConfig,
         ErrorBar,
+        FluxMethod,
         InterpolationMethod,
         WindMode,
     )
-    from perimeter_flux.pipeline import compute_acpf, summarize_window
+    from perimeter_flux.pipeline import compare_flux_methods, compute_acpf, summarize_window
     from perimeter_flux.sample_data import (
         ACAPULCO_EDDY_VERTICES,
         IDL_EQUATOR_EDDY_VERTICES,
@@ -48,15 +50,18 @@ def _():
         ACAPULCO_EDDY_VERTICES,
         ACPFConfig,
         ErrorBar,
+        FluxMethod,
         IDL_EQUATOR_EDDY_VERTICES,
         InterpolationMethod,
         SCENARIO_NAMES,
         WindMode,
         build_co2_sensor_comparison_chart,
         build_hourly_cdrr_chart,
+        build_method_comparison_chart,
         build_polygon_flux_map,
         build_sensor_reliability_table,
         build_storage_cancellation_chart,
+        compare_flux_methods,
         compute_acpf,
         compute_kpis,
         generate_scenario,
@@ -76,13 +81,13 @@ def _(mo):
 
     Interactive diagnostic dashboard for the 3-stage ACPF pipeline (`resample.py` -> `flux.py` -> `pipeline.py`):
     - **Positive CDRR ($\Phi_{\text{lat}}, \Phi_{\text{net}} > 0$)** denotes **net ocean $\text{CO}_2$ uptake / removal** in $\text{tCO}_2/\text{hr}$.
-    - **Storage-adjusted CDRR**: $\Phi_{\text{net}} = \Phi_{\text{lat}} + \Phi_{\text{stor}}$ cancels transient synoptic-front advection spikes.
+    - **Net CDRR (`net_cdrr_tco2_hr`)**: Lagrangian **Wind-Travel-Time** (`FluxMethod.WIND_TRAVEL_TIME`, default) pairs each downwind streamtube with its curved-trajectory upwind parcel, or compares against Eulerian **Column Storage** ($\Phi_{\text{net}} = \Phi_{\text{lat}} + \Phi_{\text{stor}}$).
     - **Ordered `ErrorBar` severity**: `stable < unstable_wind_or_mblh < co2_sensor_discrepancy < two_asv_extrapolated < insufficient_asvs`.
     """)
 
 
 @app.cell(hide_code=True)
-def _(ErrorBar, InterpolationMethod, SCENARIO_NAMES, WindMode, mo):
+def _(ErrorBar, FluxMethod, InterpolationMethod, SCENARIO_NAMES, WindMode, mo):
     scenario_dropdown = mo.ui.dropdown(
         options=list(SCENARIO_NAMES),
         value="combined_showcase",
@@ -95,6 +100,31 @@ def _(ErrorBar, InterpolationMethod, SCENARIO_NAMES, WindMode, mo):
         },
         value="Acapulco Eddy (13.4°N, 101.7°W)",
         label="Eddy Location:",
+    )
+    flux_method_dropdown = mo.ui.dropdown(
+        options={
+            "wind_travel_time (Lagrangian, default)": FluxMethod.WIND_TRAVEL_TIME.value,
+            "column_storage (Eulerian)": FluxMethod.COLUMN_STORAGE.value,
+        },
+        value="wind_travel_time (Lagrangian, default)",
+        label="Flux Method:",
+    )
+    backfill_dropdown = mo.ui.dropdown(
+        options={
+            "Strict Warm-Up (Science Default)": "0",
+            "2 hr Startup Backfill (Diagnostics)": "2",
+            "4 hr Startup Backfill (Diagnostics)": "4",
+        },
+        value="Strict Warm-Up (Science Default)",
+        label="Startup Warm-Up Mode:",
+    )
+    comparison_scope_dropdown = mo.ui.dropdown(
+        options={
+            "Post-Warmup (Science Hours)": "post_warmup",
+            "Full Duration (With Startup Backfill)": "full_duration",
+        },
+        value="Post-Warmup (Science Hours)",
+        label="Panel 5 Comparison Scope:",
     )
     interp_dropdown = mo.ui.dropdown(
         options={m.value: m.value for m in InterpolationMethod},
@@ -177,6 +207,9 @@ def _(ErrorBar, InterpolationMethod, SCENARIO_NAMES, WindMode, mo):
             [
                 scenario_dropdown,
                 eddy_location_dropdown,
+                flux_method_dropdown,
+                backfill_dropdown,
+                comparison_scope_dropdown,
                 interp_dropdown,
                 wind_mode_dropdown,
                 window_dropdown,
@@ -199,11 +232,14 @@ def _(ErrorBar, InterpolationMethod, SCENARIO_NAMES, WindMode, mo):
         ),
     ])
     return (
+        backfill_dropdown,
         co2_diff_slider,
+        comparison_scope_dropdown,
         constancy_slider,
         diamond_offset_slider,
         eddy_location_dropdown,
         extrap_wind_angle_slider,
+        flux_method_dropdown,
         interp_dropdown,
         max_error_bar_dropdown,
         mblh_rel_slider,
@@ -219,15 +255,18 @@ def _(
     ACAPULCO_EDDY_VERTICES,
     ACPFConfig,
     ErrorBar,
+    FluxMethod,
     IDL_EQUATOR_EDDY_VERTICES,
     InterpolationMethod,
     WindMode,
+    backfill_dropdown,
     co2_diff_slider,
     compute_acpf,
     constancy_slider,
     diamond_offset_slider,
     eddy_location_dropdown,
     extrap_wind_angle_slider,
+    flux_method_dropdown,
     generate_scenario,
     interp_dropdown,
     max_error_bar_dropdown,
@@ -249,9 +288,12 @@ def _(
         seed=42,
         vertices=vertices,
     )
+    backfill_hr = int(backfill_dropdown.value)
     config = ACPFConfig(
         interpolation_method=InterpolationMethod(interp_dropdown.value),
         wind_mode=WindMode(wind_mode_dropdown.value),
+        flux_method=FluxMethod(flux_method_dropdown.value),
+        startup_backfill_window=timedelta(hours=backfill_hr) if backfill_hr > 0 else None,
         max_co2_sensor_diff_ppm=float(co2_diff_slider.value),
         min_wind_constancy=float(constancy_slider.value),
         max_wind_dir_change_deg=float(wind_dir_slider.value),
@@ -266,7 +308,15 @@ def _(
         timedelta(hours=int(window_dropdown.value)),
         max_error_bar=max_eb,
     )
-    return acpf_result, config, max_eb, scenario_meta, window_summary
+    return (
+        acpf_result,
+        asv_df,
+        config,
+        max_eb,
+        met_df,
+        scenario_meta,
+        window_summary,
+    )
 
 
 @app.cell(hide_code=True)
@@ -282,6 +332,7 @@ def _(
     kpis = compute_kpis(
         acpf_result.hourly,
         expected_cdrr_tco2_hr=scenario_meta.expected_cdrr_tco2_hr,
+        ground_truth_df=scenario_meta.ground_truth_hourly,
         max_error_bar=max_eb,
     )
 
@@ -296,9 +347,16 @@ def _(
         if kpis["expected_cdrr_tco2_hr"] is not None
         else ""
     )
+    transit_val = kpis["mean_transit_hours"]
+    transit_str = (
+        f"{transit_val:.2f} hr"
+        if isinstance(transit_val, float) and math.isfinite(transit_val)
+        else "n/a"
+    )
     hourly_chart = build_hourly_cdrr_chart(
         acpf_result.hourly,
         expected_cdrr_tco2_hr=scenario_meta.expected_cdrr_tco2_hr,
+        ground_truth_df=scenario_meta.ground_truth_hourly,
     )
 
     mo.vstack([
@@ -306,7 +364,8 @@ def _(
         mo.md(
             f"*{scenario_meta.description}*\n\n"
             f"- **Periods**: {kpis['n_periods']} total, **{kpis['n_stable']}** `stable`, "
-            f"**{kpis['n_included']}** `<= {max_eb.value}`\n"
+            f"**{kpis['n_included']}** `<= {max_eb.value}`, **{kpis['n_backfilled']}** backfilled "
+            f"| **Mean Transit τ**: {transit_str}\n"
             f"- **Mean Included Lateral CDRR (Φ_lat)**: {_fmt(kpis['mean_included_lateral_cdrr'])} | "
             f"**Mean Included Net CDRR (Φ_net)**: {_fmt(kpis['mean_included_net_cdrr'])}{gt_line}"
         ),
@@ -403,7 +462,7 @@ def _(acpf_result, build_polygon_flux_map, hour_slider, mo, pl):
 def _(acpf_result, build_storage_cancellation_chart, mo, window_summary):
     storage_chart = build_storage_cancellation_chart(acpf_result.hourly, window_summary)
     mo.vstack([
-        mo.md("### 3. Storage-Term Cancellation Panel (Φ_lat, Φ_stor, Φ_net, Rolling τ_win)"),
+        mo.md("### 3. Flux Decomposition & Rolling Mean Panel (Φ_lat, Φ_stor, Φ_net, Rolling τ_win)"),
         mo.ui.altair_chart(storage_chart, chart_selection=False, legend_selection=False),
     ])
 
@@ -425,6 +484,34 @@ def _(
         mo.md("### 4. Dual-Sensor CO₂ Comparison & Reliability Table"),
         mo.ui.altair_chart(co2_chart, chart_selection=False, legend_selection=False),
         mo.ui.table(reliability_table, pagination=False),
+    ])
+
+
+@app.cell(hide_code=True)
+def _(
+    asv_df,
+    build_method_comparison_chart,
+    compare_flux_methods,
+    comparison_scope_dropdown,
+    config,
+    met_df,
+    mo,
+    scenario_meta,
+):
+    comparison = compare_flux_methods(
+        asv_df,
+        met_df,
+        ground_truth_df=scenario_meta.ground_truth_hourly,
+        config=config,
+    )
+    comp_chart = build_method_comparison_chart(
+        comparison,
+        scope=comparison_scope_dropdown.value,
+    )
+    mo.vstack([
+        mo.md("### 5. Method Comparison: Wind-Travel-Time vs. Column Storage"),
+        mo.ui.altair_chart(comp_chart, chart_selection=False, legend_selection=False),
+        mo.ui.table(comparison.metrics_df, pagination=False),
     ])
 
 

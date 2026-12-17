@@ -14,13 +14,17 @@ from perimeter_flux.config import (
     DEFAULT_T_AIR_K,
     ERROR_BAR_DTYPE,
     KG_PER_S_TO_T_PER_HR,
+    ACPFConfig,
     ErrorBar,
+    FluxMethod,
     is_pseudo_asv_id,
 )
 from perimeter_flux.flux import co2_mass_per_ppm_kg_m3, effective_mblh_m
 from perimeter_flux.geodesy import project_latlon_to_local_en
 from perimeter_flux.pipeline import (
     ACPFResult,
+    MethodComparisonResult,
+    compare_flux_methods,
     compute_acpf,
     compute_acpf_from_aligned,
     summarize_window,
@@ -139,7 +143,11 @@ class TestEndToEndAsyncPipeline:
             }
         ).with_columns(pl.col("timestamp").cast(pl.Datetime("us", "UTC")))
 
-        result = compute_acpf(asv_df, met_df)
+        result = compute_acpf(
+            asv_df,
+            met_df,
+            config=ACPFConfig(flux_method=FluxMethod.COLUMN_STORAGE),
+        )
         assert isinstance(result, ACPFResult)
         assert result.hourly.height == 5
         assert result.edges.height == 5 * 6
@@ -158,7 +166,7 @@ class TestEndToEndAsyncPipeline:
         np.testing.assert_allclose(result.hourly["lateral_cdrr_tco2_hr"].to_numpy(), expected_cdrr, rtol=1e-10)
         # 1 ULP on ~420 ppm over a ~38,000 km^2 MBL column is ~4e-9 tCO2/hr
         np.testing.assert_allclose(result.hourly["storage_flux_tco2_hr"].to_numpy(), 0.0, atol=1e-7)
-        np.testing.assert_allclose(result.hourly["storage_adjusted_cdrr_tco2_hr"].to_numpy(), expected_cdrr, rtol=1e-10)
+        np.testing.assert_allclose(result.hourly["net_cdrr_tco2_hr"].to_numpy(), expected_cdrr, rtol=1e-10)
 
         # Verify canonical hull start in hourly and edges tables
         assert result.hourly["hull_start_asv_id"].to_list() == ["Oshen1"] * 5
@@ -212,7 +220,11 @@ class TestEndToEndAsyncPipeline:
             }
         ).with_columns(pl.col("timestamp").cast(pl.Datetime("us", "UTC")))
 
-        result = compute_acpf(asv_df, met_df)
+        result = compute_acpf(
+            asv_df,
+            met_df,
+            config=ACPFConfig(flux_method=FluxMethod.COLUMN_STORAGE),
+        )
         assert result.hourly.height == 5
         assert result.edges.height == 5 * 4
         assert result.aligned_asvs.height == 5 * 4
@@ -238,7 +250,7 @@ class TestEndToEndAsyncPipeline:
         h_eff = effective_mblh_m(mblh, DEFAULT_T_AIR_K)
         expected_steady_cdrr = KG_PER_S_TO_T_PER_HR * kappa * h_eff * (-g_steady * speed) * area_m2
         np.testing.assert_allclose(
-            result.hourly["storage_adjusted_cdrr_tco2_hr"].to_numpy(),
+            result.hourly["net_cdrr_tco2_hr"].to_numpy(),
             expected_steady_cdrr,
             rtol=1e-9,
         )
@@ -251,7 +263,7 @@ class TestEndToEndAsyncPipeline:
         )
         assert win["n_periods_valid"].to_list() == [1, 2, 3, 3, 3]
         np.testing.assert_allclose(
-            win["mean_storage_adjusted_cdrr_tco2_hr"].to_numpy(),
+            win["mean_net_cdrr_tco2_hr"].to_numpy(),
             expected_steady_cdrr,
             rtol=1e-9,
         )
@@ -360,11 +372,15 @@ class TestStorageTermAndSynopticFrontCancellation:
         aligned_asvs, aligned_met = _build_aligned_acapulco_inputs(
             6, u_by_hour=[u] * 6, v_by_hour=[0.0] * 6, co2_fn=front_co2
         )
-        res = compute_acpf_from_aligned(aligned_asvs, aligned_met)
+        res = compute_acpf_from_aligned(
+            aligned_asvs,
+            aligned_met,
+            config=ACPFConfig(flux_method=FluxMethod.COLUMN_STORAGE),
+        )
 
         lat_flux = res.hourly["lateral_cdrr_tco2_hr"].to_numpy()
         stor_flux = res.hourly["storage_flux_tco2_hr"].to_numpy()
-        net_flux = res.hourly["storage_adjusted_cdrr_tco2_hr"].to_numpy()
+        net_flux = res.hourly["net_cdrr_tco2_hr"].to_numpy()
 
         # Lateral spike is substantially non-zero (positive fake uptake)
         assert np.all(lat_flux > 100.0)
@@ -383,7 +399,11 @@ class TestStorageTermAndSynopticFrontCancellation:
         aligned_asvs, aligned_met = _build_aligned_acapulco_inputs(
             5, u_by_hour=[0.0] * 5, v_by_hour=[0.0] * 5, co2_fn=drawdown_co2
         )
-        res = compute_acpf_from_aligned(aligned_asvs, aligned_met)
+        res = compute_acpf_from_aligned(
+            aligned_asvs,
+            aligned_met,
+            config=ACPFConfig(flux_method=FluxMethod.COLUMN_STORAGE),
+        )
 
         area_m2 = float(res.hourly["hull_area_km2"][0]) * 1e6
         kappa = co2_mass_per_ppm_kg_m3(DEFAULT_T_AIR_K, DEFAULT_P_ATM_PA)
@@ -393,7 +413,7 @@ class TestStorageTermAndSynopticFrontCancellation:
 
         np.testing.assert_allclose(res.hourly["lateral_cdrr_tco2_hr"].to_numpy(), 0.0, atol=1e-12)
         np.testing.assert_allclose(res.hourly["storage_flux_tco2_hr"].to_numpy(), expected_stor, rtol=1e-10)
-        np.testing.assert_allclose(res.hourly["storage_adjusted_cdrr_tco2_hr"].to_numpy(), expected_stor, rtol=1e-10)
+        np.testing.assert_allclose(res.hourly["net_cdrr_tco2_hr"].to_numpy(), expected_stor, rtol=1e-10)
 
     def test_contiguous_boundary_centered_and_isolated_storage_stencils(self):
         # 8 hours with quadratic box CO2 c(h) = 420 + 0.2 * h^2 so forward/centered/backward differ!
@@ -415,7 +435,11 @@ class TestStorageTermAndSynopticFrontCancellation:
         aligned_asvs, aligned_met = _build_aligned_acapulco_inputs(
             8, u_by_hour=[0.0] * 8, v_by_hour=[0.0] * 8, co2_fn=quad_co2, active_asv_counts=counts
         )
-        res = compute_acpf_from_aligned(aligned_asvs, aligned_met)
+        res = compute_acpf_from_aligned(
+            aligned_asvs,
+            aligned_met,
+            config=ACPFConfig(flux_method=FluxMethod.COLUMN_STORAGE),
+        )
 
         area_m2 = float(res.hourly["hull_area_km2"][0]) * 1e6
         kappa = co2_mass_per_ppm_kg_m3(DEFAULT_T_AIR_K, DEFAULT_P_ATM_PA)
@@ -443,8 +467,8 @@ class TestSummarizeWindow:
                 "period_start": [base + timedelta(hours=h) for h in range(6)],
                 "lateral_cdrr_tco2_hr": [10.0, 20.0, 999.0, float("nan"), 40.0, 50.0],
                 "storage_flux_tco2_hr": [1.0, 2.0, -50.0, float("nan"), 4.0, 5.0],
-                "storage_adjusted_cdrr_tco2_hr": [11.0, 22.0, 949.0, float("nan"), 44.0, 55.0],
-                "storage_adjusted_cdrr_tco2_km2_hr": [0.11, 0.22, 9.49, float("nan"), 0.44, 0.55],
+                "net_cdrr_tco2_hr": [11.0, 22.0, 949.0, float("nan"), 44.0, 55.0],
+                "net_cdrr_tco2_km2_hr": [0.11, 0.22, 9.49, float("nan"), 0.44, 0.55],
                 "error_bar": pl.Series(
                     [
                         ErrorBar.STABLE,
@@ -473,7 +497,7 @@ class TestSummarizeWindow:
         # h=5: {3,4,5}   -> valid {4,5}: mean_net = 49.5, n_valid = 2, worst = TWO_ASV
         assert summary["n_periods_valid"].to_list() == [1, 2, 2, 1, 1, 2]
         np.testing.assert_allclose(
-            summary["mean_storage_adjusted_cdrr_tco2_hr"].to_numpy(),
+            summary["mean_net_cdrr_tco2_hr"].to_numpy(),
             [11.0, 16.5, 16.5, 22.0, 44.0, 49.5],
             atol=1e-12,
         )
@@ -489,7 +513,7 @@ class TestSummarizeWindow:
         # Strict STABLE-only filter leaves hour 3 ({1,2,3}) with 0 valid periods -> NaN
         strict = summarize_window(hourly, timedelta(hours=3), max_error_bar=ErrorBar.STABLE)
         assert strict["n_periods_valid"].to_list() == [1, 1, 1, 0, 1, 2]
-        assert math.isnan(float(strict["mean_storage_adjusted_cdrr_tco2_hr"][3]))
+        assert math.isnan(float(strict["mean_net_cdrr_tco2_hr"][3]))
 
     def test_invalid_window_duration_raises_value_error(self):
         # base = datetime(2026, 6, 1, 0, 0, tzinfo=timezone.utc)
@@ -498,8 +522,8 @@ class TestSummarizeWindow:
                 "period_start": pl.Datetime("us", "UTC"),
                 "lateral_cdrr_tco2_hr": pl.Float64,
                 "storage_flux_tco2_hr": pl.Float64,
-                "storage_adjusted_cdrr_tco2_hr": pl.Float64,
-                "storage_adjusted_cdrr_tco2_km2_hr": pl.Float64,
+                "net_cdrr_tco2_hr": pl.Float64,
+                "net_cdrr_tco2_km2_hr": pl.Float64,
                 "error_bar": ERROR_BAR_DTYPE,
             }
         )
@@ -507,3 +531,84 @@ class TestSummarizeWindow:
             summarize_window(empty, timedelta(0))
         with pytest.raises(ValueError, match="window_duration"):
             summarize_window(empty, timedelta(hours=-1))
+
+
+class TestCompareFluxMethods:
+    """Verify dual-scope comparison runner across strict post-warmup and full-duration backfill."""
+
+    def test_compare_flux_methods_dual_scopes_and_cumulative_cdr(self):
+        base = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
+        lats = [p[0] for p in ACAPULCO_EDDY_VERTICES]
+        lons = [p[1] for p in ACAPULCO_EDDY_VERTICES]
+        xy_m, _, _ = project_latlon_to_local_en(lats, lons)
+
+        u_w, v_w = 8.5, 0.0
+        gx = -1.2e-5
+        mblh = 950.0
+        n_hours = 18
+
+        asv_rows: list[dict[str, object]] = []
+        for idx, (lat, lon) in enumerate(ACAPULCO_EDDY_VERTICES):
+            c = 419.0 + gx * float(xy_m[idx, 0])
+            for m in range(0, n_hours * 60 + 1, 15):
+                asv_rows.append(
+                    {
+                        "asv_id": f"Oshen{idx + 1}",
+                        "timestamp": base + timedelta(minutes=m),
+                        "latitude": lat,
+                        "longitude": lon,
+                        "co2_1": c,
+                        "co2_2": c,
+                        "u_wind": u_w,
+                        "v_wind": v_w,
+                    }
+                )
+
+        asv_df = pl.DataFrame(asv_rows).with_columns(pl.col("timestamp").cast(pl.Datetime("us", "UTC")))
+        met_df = pl.DataFrame(
+            {
+                "timestamp": [base + timedelta(hours=h) for h in range(n_hours)],
+                "mblh_m": [mblh] * n_hours,
+            }
+        ).with_columns(pl.col("timestamp").cast(pl.Datetime("us", "UTC")))
+
+        area_m2 = float(
+            compute_acpf(asv_df, met_df, config=ACPFConfig(flux_method=FluxMethod.COLUMN_STORAGE))
+            .hourly["hull_area_km2"][0]
+        ) * 1e6
+        expected_cdrr = (
+            KG_PER_S_TO_T_PER_HR
+            * co2_mass_per_ppm_kg_m3(DEFAULT_T_AIR_K, DEFAULT_P_ATM_PA)
+            * effective_mblh_m(mblh, DEFAULT_T_AIR_K)
+            * (-gx * u_w)
+            * area_m2
+        )
+        gt_df = pl.DataFrame(
+            {
+                "period_start": [base + timedelta(hours=h) for h in range(n_hours)],
+                "expected_cdrr_tco2_hr": [expected_cdrr] * n_hours,
+            }
+        ).with_columns(pl.col("period_start").cast(pl.Datetime("us", "UTC")))
+
+        comp = compare_flux_methods(asv_df, met_df, ground_truth_df=gt_df)
+        assert isinstance(comp, MethodComparisonResult)
+        assert comp.wtt_strict.hourly.height == n_hours
+        assert comp.wtt_backfill.hourly.height == n_hours
+        assert comp.column_storage.hourly.height == n_hours
+
+        post_rows = comp.metrics_df.filter(pl.col("scope") == "post_warmup")
+        full_rows = comp.metrics_df.filter(pl.col("scope") == "full_duration")
+        assert post_rows.height == 3
+        assert full_rows.height == 3
+
+        wtt_post = post_rows.filter(pl.col("method") == "wind_travel_time")
+        assert int(wtt_post["n_hours"][0]) == int(wtt_post["n_valid_hours"][0])
+        assert int(wtt_post["n_hours"][0]) < n_hours
+        assert abs(float(wtt_post["rmse_tco2_hr"][0])) < 1e-6
+        assert abs(float(wtt_post["total_cdr_error_tco2"][0])) < 1e-5
+
+        wtt_full = full_rows.filter(pl.col("method") == "wind_travel_time_backfill")
+        assert int(wtt_full["n_hours"][0]) == n_hours
+        assert int(wtt_full["n_valid_hours"][0]) == n_hours
+        assert int(wtt_full["n_backfilled_hours"][0]) > 0
+        assert abs(float(wtt_full["rmse_tco2_hr"][0])) < 1e-6
