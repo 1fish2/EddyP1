@@ -35,11 +35,15 @@ flowchart TB
 - **Platform payload**: Each ASV carries dual non-dispersive infrared (NDIR) dry-air CO₂ sensors $(c _ {i,1},\thinspace c _ {i,2})$, a mast-mounted ultrasonic anemometer, an Attitude and Heading Reference System / Inertial Measurement Unit (AHRS/IMU) + GPS for six-degree-of-freedom (6-DOF) motion compensation, and onboard pressure/temperature/humidity conditioning.
 - **Auxiliary boundary-layer inputs**: Satellite reanalysis, profiling buoys, or ceilometers/lidars supply $H _ {\text{MBL}}$ and optional boundary-layer-mean horizontal wind $\mathbf{w} _ {\text{ext}}$, ambient temperature $T _ {\text{air}}$, and surface pressure $P _ {\text{atm}}$.
 
-### 1.2 Operational Timeline
+### 1.2 Operational Timeline & Phased Validation Strategy
+
+- **Phase 1 — Method Validation on Naturally-Fertilized Eddies ("Pre-Fertilization Eddy Baseline")**: The first experimental phase explicitly aims to **validate and report on the ACPF measurement method** itself by deploying the ASV fleet at **one or more naturally-fertilized eddies** (e.g., anticyclonic eddies experiencing natural submesoscale nutrient supply, dust deposition, or residual bloom activity) *without* artificial nutrient addition. This Phase 1 pre-fertilization eddy baseline campaign verifies end-to-end signal-to-noise ratio, 6-DOF motion compensation, in-situ calibration drift, and QA recovery against independent surface $p\text{CO} _ 2$ / satellite benchmarks—and reports validated baseline uncertainty—before Phase 2 intentional mCDR fertilization trials.
+
+Each field deployment (whether a Phase 1 baseline validation or a Phase 2 fertilized trial) follows a four-step operational sequence:
 
 1. **Pre-deployment raft calibration (24–48 hr)**: All ASVs operate co-located in clean marine air to zero inter-platform CO₂ and anemometer offsets $b _ i(t _ 0)$ against a World Meteorological Organization (WMO)-traceable reference analyzer.
-2. **Pre-fertilization eddy baseline (7–14 days)**: The fleet establishes its perimeter station around the target eddy *before* nutrient addition to measure the natural baseline air-sea CO₂ flux $\Phi _ {\text{nat}}$.
-3. **Active bloom & equilibration monitoring (duration $\tau _ {\text{camp}} \sim 2\text{–}6\text{ months}$)**: Continuous perimeter station-keeping tracks atmospheric CO₂ drawdown across bloom peak and subsequent carbonate-buffered ocean mixed-layer equilibration, interleaved with periodic upwind-arc cross-calibration checks.
+2. **Pre-fertilization eddy baseline (7–14 days, or full Phase 1 campaign)**: The fleet establishes its perimeter station around the target eddy *before* any nutrient addition (or throughout the Phase 1 naturally-fertilized validation campaign) to measure and report the natural baseline air-sea CO₂ flux $\Phi _ {\text{nat}}$ and validate platform stability (optionally incorporating an upwind–downwind ASV swap or perimeter rotation; Section 3.4).
+3. **Active bloom & equilibration monitoring (Phase 2 fertilization, duration $\tau _ {\text{camp}} \sim 2\text{–}6\text{ months}$)**: Continuous perimeter station-keeping tracks atmospheric CO₂ drawdown across bloom peak and subsequent carbonate-buffered ocean mixed-layer equilibration, interleaved with periodic upwind-arc cross-calibration checks or perimeter rotation.
 4. **Post-retrieval drift verification (24–48 hr)**: Co-located raft comparison anchors end-of-mission sensor drift.
 
 ---
@@ -120,6 +124,7 @@ Factors are sorted in **descending order of maximum potential bias or error magn
 - **Minimalist mitigation**:
   - Raft all ASVs together in unperturbed marine air for 24–48 hr pre- and post-mission to measure and subtract static platform offsets $b _ i$.
   - Incorporate an automated daily CO₂-scrubbed zero-gas check (and periodic WMO-traceable span gas check on platforms with micro-cylinders) inside each NDIR loop.
+  - Perform an in-situ upwind–downwind ASV swap or perimeter carousel rotation (Section 3.4) during Phase 1 baseline validation to verify that apparent drawdown persists across swapped geometries rather than tracking platform bias.
   - Tighten the post-calibration dual-sensor QA cutoff from 2.0 ppm toward 0.2–0.5 ppm, outputting `NaN` for periods where any hull ASV exhibits uncalibrated sensor divergence.
 
 #### 2. ASV Telemetry Dropouts & Active-Subset Shifts in Column Storage
@@ -229,3 +234,31 @@ $$
   2. *Ambient MBL column density scaling* $(\kappa _ {\text{CO} _ 2} H _ {\text{eff}})$: For a fixed geometric boundary-layer height $H _ {\text{MBL}}$, column air mass scales approximately as $P _ {\text{atm}} / T _ {\text{air}}$ (with $\partial \ln(\kappa _ {\text{CO} _ 2} H _ {\text{eff}}) / \partial \ln T _ {\text{air}} \approx -0.94$ at $H _ {\text{MBL}} = 1000\text{ m}$). Tropical (28 °C) or subpolar (8 °C) air therefore shifts column mass by 2.6–4.0% relative to the 20 °C fallback, and a ±20 hPa surface pressure system shifts it by ±2.0%. Modern reanalysis (ERA5) already constrains open-ocean $P _ {\text{atm}}$ within ~1 hPa (0.1%) and $T _ {\text{air}}$ within ~0.5–1 K (0.2–0.3%), but inexpensive low-power MEMS barometers and aspirated air/sea thermistors on each ASV eliminate reanalysis latency, capture squall/cold-pool fronts directly, and supply the air-sea temperature difference $(T _ {\text{air}} - T _ {\text{sea}})$ needed for Monin-Obukhov atmospheric stability corrections.
 - **Minimalist mitigation**:
   - Require internal $P _ {\text{cell}}, T _ {\text{cell}}$ compensation inside every NDIR gas cell; include low-cost ambient $P _ {\text{atm}}$ (ported against dynamic wind-ram pressure) and radiation-shielded $T _ {\text{air}}$ + SST thermistors on the ASV weather mast, falling back to aligned reanalysis `p_atm_pa` and `t_air_k` (never constant 20 °C defaults in production) if an ambient thermistor fouls.
+
+---
+
+### 3.4 Evaluation of Upwind–Downwind ASV Swapping Protocol
+
+A natural field validation protocol is to deploy the ASV fleet in fixed upwind and downwind stations for a first measurement period (Period 1), then **swap the upwind and downwind ASVs** for a second measurement period (Period 2). Because inter-ASV CO₂ bias is the largest potential error source in ACPF (Rank 1: 100–2,000% of signal), this crossover design has strong diagnostic value alongside clear operational trade-offs.
+
+#### 1. What Swapping Solves (Bias Cancellation & Sign-Flip Falsification)
+
+Let $\Delta c _ {\text{sig}}^{(p)} = c _ {\text{up}}^{(p)} - c _ {\text{down}}^{(p)}$ be the true cross-eddy CO₂ drawdown in period $p \in \lbrace 1, 2 \rbrace$, and let $\Delta b _ {UD}^{(p)} = \bar{b} _ U^{(p)} - \bar{b} _ D^{(p)}$ be the mean calibration offset between the Period 1 upwind group $(U)$ and downwind group $(D)$. Then:
+
+$$
+\Delta c _ {\text{obs}}^{(1)} = \Delta c _ {\text{sig}}^{(1)} + \Delta b _ {UD}^{(1)} + \epsilon^{(1)}, \qquad \Delta c _ {\text{obs}}^{(2)} = \Delta c _ {\text{sig}}^{(2)} - \Delta b _ {UD}^{(2)} + \epsilon^{(2)}
+$$
+
+- **Exact cancellation of static offsets**: Averaging Periods 1 and 2 gives $\frac{1}{2}(\Delta c _ {\text{obs}}^{(1)} + \Delta c _ {\text{obs}}^{(2)}) = \frac{1}{2}(\Delta c _ {\text{sig}}^{(1)} + \Delta c _ {\text{sig}}^{(2)}) + \frac{1}{2}(\Delta b _ {UD}^{(1)} - \Delta b _ {UD}^{(2)})$. Any time-invariant platform CO₂ bias (and symmetric anemometer speed/heading bias) cancels identically in concentration space—including post-raft offsets introduced by transit shock or harbor-to-ocean thermal shifts that pre-deployment raft checks miss.
+- **In-situ bias diagnostic & falsification test**: Half the difference $\frac{1}{2}(\Delta c _ {\text{obs}}^{(1)} - \Delta c _ {\text{obs}}^{(2)})$ directly isolates $\Delta b _ {UD}$ whenever the eddy signal is steady $(\Delta c _ {\text{sig}}^{(1)} \approx \Delta c _ {\text{sig}}^{(2)})$, providing a decisive **sign-flip test**: real ocean uptake keeps $\Delta c _ {\text{obs}} > 0$ after the swap, whereas an instrument-offset artifact reverses sign.
+
+#### 2. Limitations, Confounding Risks, and Operational Costs
+
+- **Non-stationary ocean & wind regimes**: In a naturally-fertilized bloom eddy, biological uptake $\Delta p\text{CO} _ 2$, wind speed $s _ {\text{poly}}$, and $H _ {\text{eff}}$ vary from week to week. Because $\Phi \propto H _ {\text{eff}} s _ {\text{poly}} \Delta c$, static CO₂ offsets cancel cleanly in flux space only if mean $H _ {\text{eff}} s _ {\text{poly}}$ matches across Periods 1 and 2, and genuine bloom decay between periods aliases into the raw half-difference as apparent bias. Solving jointly for per-ASV offsets $\hat{b} _ i(t)$ and flux across both periods ([acpf_math.md](acpf_math.md) Section 7.1 item 2) resolves this mismatch.
+- **Linear vs. static sensor drift**: A two-period **AB** swap eliminates static bias but leaves half the linear temporal drift accumulated between period midpoints; canceling linear drift requires a three- or four-period **ABA** / **ABBA** reversal.
+- **Cross-diameter transit downtime**: Micro-ASVs cruising at 0.5–1.0 m s⁻¹ (~40–85 km day⁻¹) require **2.5–5 days** to sail straight across a 200 km eddy, collapsing convex-hull compactness $Q _ {\text{iso}}$ and creating multi-day science gaps between periods.
+
+#### 3. Practical Recommendation: Perimeter Carousel Rotation
+
+- **Verdict**: Upwind–downwind swapping is **highly valuable for Phase 1 validation** (especially 2-ASV pilots and 7–14 day natural eddy baselines) as a complement to—not a substitute for—pre/post raft co-location and daily zero-gas checks.
+- **Preferred field execution**: Rather than cutting straight across the eddy interior, rotate all ASVs smoothly **around the perimeter circumference** (e.g., advancing each vessel 180° along $R _ {\text{ring}}$ over ~4–7 days, or maintaining a continuous slow azimuthal patrol). Because tangential motion along a circle is orthogonal to the outward edge normal $(\mathbf{w} _ {\text{asv}} \cdot \hat{\mathbf{n}} _ e \approx 0)$, **perimeter carousel rotation** swaps upwind and downwind roles continuously with zero hull-geometry collapse, negligible moving-boundary flux error, and redundant upwind-arc cross-calibration throughout the mission.

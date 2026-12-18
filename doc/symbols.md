@@ -7,6 +7,35 @@ This document is the canonical, collision-free glossary of mathematical symbols,
 
 ---
 
+## 0. General Mathematical Notation & Conventions
+
+To help readers from diverse scientific and engineering backgrounds read [acpf_math.md](acpf_math.md) and [measurement.md](measurement.md) without ambiguity, the conventions below summarize how symbols, accents, and delimiters are used—and explicitly list common external mathematical meanings that do **not** apply here.
+
+### Letter Styles & Greek Symbols
+
+- **Bold vs. italic**: Italic lowercase letters (such as $c$, $s$, $t$) denote scalars; boldface lowercase letters (such as $\mathbf{w}$, $\mathbf{p}$, $\mathbf{x}$) denote 2D or 3D vectors; boldface uppercase letters (such as $\mathbf{P}$, $\mathbf{R} _ {\text{enu}}$) denote matrices.
+- **Calligraphic $\mathcal{K}$ (`\mathcal{K}`)**: Calligraphic uppercase letters denote **index sets or collections** rather than scalar counts or physical properties. Here $\mathcal{K} _ {\text{valid}}$ and $\mathcal{K} _ {\text{net}}$ are sets of period indices within a rolling window (distinct from the integer window-period count $K _ {\text{win}}$ and horizontal eddy diffusivity $K _ h$).
+- **Lowercase Greek kappa** $(\kappa)$: In this project, $\kappa _ {\text{CO} _ 2}$ is the **surface mass concentration factor** of CO₂ per 1 ppm dry-air mole fraction (kg m⁻³ ppm⁻¹), and $\kappa _ {\text{vk}}$ is the dimensionless **Von Kármán constant** (≈ 0.40) in logarithmic surface-layer wind profiles. *Inapplicable external uses (not used here)*: geometric curvature, thermal diffusivity, optical absorption coefficient, dielectric constant, or matrix condition number.
+
+### Accents & Over-Symbols
+
+- **Hat over a symbol** $\hat{x}$ carries two standard meanings depending on whether the base symbol is boldface or italic:
+  1. **Unit vector** (magnitude 1, direction only) on boldface vectors: e.g., $\hat{\mathbf{n}} _ e$ (outward unit normal to edge $e$) and $\hat{\mathbf{t}} _ {12}$ (unit chord vector between two ASVs).
+  2. **Fitted interpolant or statistical estimate** on scalar functions/parameters: e.g., $\hat{q}(t)$ (Stage 1 continuous spline interpolant of raw channel $q$) and $\hat{b} _ i(t)$ (post-collection estimated calibration bias).
+  *Inapplicable external uses*: Fourier transforms or quantum-mechanical operators.
+- **Overbar** $\bar{x}$: Arithmetic, spatial, or time-weighted average (e.g., $\bar{\mathbf{w}} _ k$, $\bar{c} _ e$, $\bar{c} _ {\text{box},k}$).
+- **Tilde** $\tilde{x}$ and **Asterisk** $^\ast$: $\tilde{\mathbf{P}}$ denotes the mean-centered coordinate matrix; $c^\ast,\thinspace \mathbf{w}^\ast$ denote pseudo-ASV midpoint values, while $u _ \ast$ and $w _ \ast$ denote boundary-layer friction and Deardorff convective velocity scales.
+
+### Single-Bar $\lvert \cdot \rvert$ vs. Double-Bar $\lVert \cdot \rVert$ Notation
+
+| Notation | Meaning Used in ACPF | Examples in ACPF | Standard Uses **Not** Applicable in ACPF (Listed to Avoid Confusion) |
+| :--- | :--- | :--- | :--- |
+| $\lvert x \rvert$ (single bars) | **Absolute value** (scalar magnitude) | $\lvert c _ {i,1} - c _ {i,2} \rvert$ (sensor diff $\delta c _ i$), $\lvert \Delta \theta _ {w,k} \rvert$ | **Complex modulus** (for complex $a + bi$, $\lvert a + bi \rvert$; ACPF uses strictly real time-domain quantities) and **matrix determinant** (written $\lvert \mathbf{A} \rvert$; ACPF uses explicit $\mathrm{rank}(\cdot)$ or matrix formulas). |
+| $\lvert \mathcal{S} \rvert$ (single bars on a set) | **Set cardinality** (number of elements in a finite set) | $\lvert \mathcal{K} _ {\text{valid}} \rvert$, $\lvert \mathcal{K} _ {\text{net}} \rvert$ in rolling-window means | Infinite-set measure or Lebesgue size (all ACPF sets are finite discrete index sets). |
+| $\lVert \mathbf{v} \rVert _ 2$ (double bars) | **Euclidean $(L^2)$ vector norm** $\sqrt{\sum _ j v _ j^2}$ in 2D or 3D | $\lVert \bar{\mathbf{w}} _ k \rVert _ 2$ (wind speed), $\lVert \mathbf{p} _ {i _ 2} - \mathbf{p} _ {i _ 1} \rVert _ 2$ (chord length $d _ {12}$) | **Function norm** (e.g., $\lVert f \rVert _ {L^2}$ on infinite-dimensional function spaces) and **operator / matrix norm** (written $\lVert \mathbf{A} \rVert _ 2 = \sup _ {\lVert \mathbf{x} \rVert _ 2 = 1} \lVert \mathbf{A}\mathbf{x} \rVert _ 2$; ACPF does not take operator norms of rotation matrices). |
+
+---
+
 ## 1. Time, Indexing, and Counts
 
 | Symbol | Code Identifier | Units | Definition |
@@ -29,7 +58,7 @@ This document is the canonical, collision-free glossary of mathematical symbols,
 | $\tau _ {\text{camp}}$ | `campaign_duration_d` *(proposed)* | d | Total field measurement campaign duration on the eddy. |
 | $\tau _ {\text{eq}}$ | `equilibration_timescale_d` *(proposed)* | d | Carbonate-buffered ocean mixed-layer air-sea CO₂ equilibration e-folding timescale. |
 | $\tau _ {\max}$ | `max_transit_time` | s | Maximum allowed parcel back-trajectory transit duration before stagnation cutoff (`DEFAULT_MAX_TRANSIT_TIME`, default 36 hr). |
-| $\tau _ q$ | `tau_sec` | s | Lagrangian parcel wind-travel-time from upwind entry $\mathbf{x} _ {\text{up}}$ to downwind exit $\mathbf{p} _ {\text{exit}}$ (aggregated hourly as `mean_transit_hours` and `max_transit_hours`). |
+| $\tau _ q$ | `tau_sec` | s | Lagrangian parcel wind-travel-time (synonymous with wind transit time; WTT = Wind-Travel-Time estimator) from upwind entry $\mathbf{x} _ {\text{up}}$ to downwind exit $\mathbf{p} _ {\text{exit}}$ (aggregated hourly as `mean_transit_hours` and `max_transit_hours`). |
 | $\tau _ {\text{win}}$ | `window_duration` | s (or hr / d) | Trailing multi-period rolling-window duration $(\tau _ {\text{win}} = K _ {\text{win}}\thinspace \Delta t > 0)$, covering $(t _ k - \tau _ {\text{win}},\thinspace t _ k]$. |
 
 ---
