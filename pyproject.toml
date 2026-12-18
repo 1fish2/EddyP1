@@ -19,6 +19,13 @@ dev = [
     "ty>=0.0.109",
 ]
 
+[build-system]
+requires = ["uv_build>=0.13.17,<0.14"]
+build-backend = "uv_build"
+
+[project.scripts]
+acpf-benchmark = "perimeter_flux.synthetic:print_benchmark_metrics"
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
@@ -39,3 +46,6 @@ missing-attribute = "ignore"
 [tool.rumdl]
 disable = ["MD013"]
 exclude = ["skills"]
+
+[tool.uv.build-backend]
+module-name = "perimeter_flux"

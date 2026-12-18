@@ -12,4 +12,7 @@
     <orderEntry type="jdk" jdkName="~/dev/EddyP1/.venv" jdkType="Python SDK" />
     <orderEntry type="sourceFolder" forTests="false" />
   </component>
+  <component name="PyDocumentationSettings">
+    <option name="inspectDocstrings" value="true" />
+  </component>
 </module>

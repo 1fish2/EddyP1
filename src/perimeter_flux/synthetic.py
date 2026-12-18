@@ -11,6 +11,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+lazy import shutil
 
 import numpy as np
 import polars as pl
@@ -31,6 +32,7 @@ from perimeter_flux.geodesy import (
 )
 from perimeter_flux.sample_data import ACAPULCO_EDDY_VERTICES
 from perimeter_flux.simulator import simulate_multiday_eddy_benchmark
+lazy from perimeter_flux.pipeline import compare_flux_methods
 
 SCENARIO_NAMES: tuple[str, ...] = (
     "steady_drawdown",
@@ -771,16 +773,35 @@ _SCENARIO_BUILDERS = {
 
 
 def generate_scenario(
-    name: str,
+    scenario_name: str,
     *,
     seed: int = 42,
     vertices: Sequence[tuple[float, float]] = ACAPULCO_EDDY_VERTICES,
     start_time: datetime | None = None,
 ) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
     """Generate ``(asv_telemetry_df, met_df, metadata)`` for a named synthetic scenario."""
-    builder = _SCENARIO_BUILDERS.get(name)
+    builder = _SCENARIO_BUILDERS.get(scenario_name)
     if builder is None:
         valid = ", ".join(SCENARIO_NAMES)
-        raise ValueError(f"Unknown scenario {name!r}; expected one of: {valid}.")
+        raise ValueError(f"Unknown scenario {scenario_name!r}; expected one of: {valid}.")
     t0 = _DEFAULT_START if start_time is None else start_time.astimezone(UTC)
     return builder(t0, seed, vertices)
+
+
+def print_benchmark_metrics():
+    """pyproject.toml script [project.scripts]: `uv run acpf-benchmark`.
+    Print CDR and hourly error metrics for wind_travel_time, column_storage, and
+    lateral_only methods over post_warmup and full_duration scopes.
+    """
+    with pl.Config(tbl_cols=-1, tbl_width_chars=-1):
+        scenario_names = ("multiday_ship_upwind", "multiday_ship_interior")
+
+        with pl.Config(set_thousands_separator=',', set_tbl_cell_numeric_alignment="RIGHT",
+                       set_tbl_hide_column_data_types=True, set_tbl_hide_dataframe_shape=True,
+                       set_tbl_width_chars=shutil.get_terminal_size().columns):
+            for name in scenario_names:
+                asv, met, meta = generate_scenario(name, seed=42)
+                comp = compare_flux_methods(asv, met, ground_truth_df=meta.ground_truth_hourly)
+                print(f"=== {name} ===")
+                print(meta.description)
+                print(comp.metrics_df)

@@ -68,6 +68,7 @@ The Atmospheric CO₂ Perimeter Flux (ACPF) method described in:
   * View the outputs across 5 panels.
   * Select `multiday_ship_upwind` or `multiday_ship_interior` in the Scenario dropdown if you want to examine the 96-hour benchmark comparing the wind-travel-time estimator against the column-storage estimator.
   * Select `Strict Warm-Up (Science Default)` for the normal science-mode computation vs. `4 hr Startup Backfill (Diagnostics)` for the diagnostic mode that estimates CO2 that blew in before the (simulated) measurement stated.
+* `uv run acpf-benchmark` # Benchmark wind_travel_time against column_storage.
 
 ## Components TODO
 
