@@ -39,17 +39,13 @@ def _(Path, mo, pl):
 
     if not csv_file.exists():
         mo.output.replace(
-            mo.md(
-                f"⚠️ **Dataset not found at `{csv_file}`.** Please run `python main.py` first to download the data."
-            )
+            mo.md(f"⚠️ **Dataset not found at `{csv_file}`.** Please run `python main.py` first to download the data.")
         )
         raw_df = pl.DataFrame()
     else:
         raw_df = pl.read_csv(csv_file)
 
-    mo.md(
-        f"**Source Data**: `{csv_file}` | **Total Rows**: {len(raw_df):,} | **Columns**: {', '.join(raw_df.columns)}"
-    )
+    mo.md(f"**Source Data**: `{csv_file}` | **Total Rows**: {len(raw_df):,} | **Columns**: {', '.join(raw_df.columns)}")
     return (raw_df,)
 
 
@@ -57,43 +53,29 @@ def _(Path, mo, pl):
 def _(math, pl, raw_df):
     # Filter out missing retrievals (e.g. land / dense cloud cover)
     # and compute derived wind metrics
-    valid_df = raw_df.filter(
-        pl.col("u_wind").is_not_null() & pl.col("v_wind").is_not_null()
-    )
+    valid_df = raw_df.filter(pl.col("u_wind").is_not_null() & pl.col("v_wind").is_not_null())
 
-    enriched_df = (
-        valid_df.with_columns(
-            wind_speed=(pl.col("u_wind").pow(2) + pl.col("v_wind").pow(2)).sqrt(),
-            wind_dir_deg=(
-                (pl.arctan2(-pl.col("u_wind"), -pl.col("v_wind")) * (180.0 / math.pi))
-                % 360
-            ),
-            wind_flow_deg=(
-                (pl.arctan2(pl.col("u_wind"), pl.col("v_wind")) * (180.0 / math.pi))
-                % 360
-            ),
-        )
-        .with_columns(
-            compass_sector=(
-                pl.when(
-                    pl.col("wind_dir_deg").is_between(337.5, 360)
-                    | pl.col("wind_dir_deg").is_between(0, 22.5)
-                )
-                .then(pl.lit("N"))
-                .when(pl.col("wind_dir_deg").is_between(22.5, 67.5))
-                .then(pl.lit("NE"))
-                .when(pl.col("wind_dir_deg").is_between(67.5, 112.5))
-                .then(pl.lit("E"))
-                .when(pl.col("wind_dir_deg").is_between(112.5, 157.5))
-                .then(pl.lit("SE"))
-                .when(pl.col("wind_dir_deg").is_between(157.5, 202.5))
-                .then(pl.lit("S"))
-                .when(pl.col("wind_dir_deg").is_between(202.5, 247.5))
-                .then(pl.lit("SW"))
-                .when(pl.col("wind_dir_deg").is_between(247.5, 292.5))
-                .then(pl.lit("W"))
-                .otherwise(pl.lit("NW"))
-            )
+    enriched_df = valid_df.with_columns(
+        wind_speed=(pl.col("u_wind").pow(2) + pl.col("v_wind").pow(2)).sqrt(),
+        wind_dir_deg=((pl.arctan2(-pl.col("u_wind"), -pl.col("v_wind")) * (180.0 / math.pi)) % 360),
+        wind_flow_deg=((pl.arctan2(pl.col("u_wind"), pl.col("v_wind")) * (180.0 / math.pi)) % 360),
+    ).with_columns(
+        compass_sector=(
+            pl.when(pl.col("wind_dir_deg").is_between(337.5, 360) | pl.col("wind_dir_deg").is_between(0, 22.5))
+            .then(pl.lit("N"))
+            .when(pl.col("wind_dir_deg").is_between(22.5, 67.5))
+            .then(pl.lit("NE"))
+            .when(pl.col("wind_dir_deg").is_between(67.5, 112.5))
+            .then(pl.lit("E"))
+            .when(pl.col("wind_dir_deg").is_between(112.5, 157.5))
+            .then(pl.lit("SE"))
+            .when(pl.col("wind_dir_deg").is_between(157.5, 202.5))
+            .then(pl.lit("S"))
+            .when(pl.col("wind_dir_deg").is_between(202.5, 247.5))
+            .then(pl.lit("SW"))
+            .when(pl.col("wind_dir_deg").is_between(247.5, 292.5))
+            .then(pl.lit("W"))
+            .otherwise(pl.lit("NW"))
         )
     )
     return (enriched_df,)
@@ -105,9 +87,7 @@ def _(enriched_df, mo):
     max_lat = float(enriched_df["latitude"].max()) if len(enriched_df) > 0 else 40.0
     # min_lon = float(enriched_df["longitude"].min()) if len(enriched_df) > 0 else -130.0
     # max_lon = float(enriched_df["longitude"].max()) if len(enriched_df) > 0 else -80.0
-    max_speed_val = (
-        float(enriched_df["wind_speed"].max()) if len(enriched_df) > 0 else 25.0
-    )
+    max_speed_val = float(enriched_df["wind_speed"].max()) if len(enriched_df) > 0 else 25.0
 
     speed_slider = mo.ui.slider(
         start=0.0,
@@ -125,10 +105,12 @@ def _(enriched_df, mo):
         label="Latitude Range (°N):",
     )
 
-    mo.vstack([
-        mo.md("### 🎛️ Interactive Filters"),
-        mo.hstack([speed_slider, lat_slider], justify="start"),
-    ])
+    mo.vstack(
+        [
+            mo.md("### 🎛️ Interactive Filters"),
+            mo.hstack([speed_slider, lat_slider], justify="start"),
+        ]
+    )
     return lat_slider, speed_slider
 
 
@@ -161,11 +143,7 @@ def _(filtered_df, mo, np):
 @app.cell(hide_code=True)
 def _(alt, filtered_df, mo):
     # Sector distribution (pure Polars into Altair)
-    sector_counts = (
-        filtered_df["compass_sector"]
-        .value_counts()
-        .sort("count", descending=True)
-    )
+    sector_counts = filtered_df["compass_sector"].value_counts().sort("count", descending=True)
 
     sector_chart = (
         alt.Chart(sector_counts)
@@ -193,11 +171,7 @@ def _(alt, filtered_df, mo):
 
     # Geospatial downsampled scatter
     sample_size = min(len(filtered_df), 3000)
-    sampled = (
-        filtered_df.sample(n=sample_size, seed=42)
-        if len(filtered_df) > sample_size
-        else filtered_df
-    )
+    sampled = filtered_df.sample(n=sample_size, seed=42) if len(filtered_df) > sample_size else filtered_df
 
     geo_chart = (
         alt.Chart(sampled)
@@ -258,14 +232,16 @@ def _(mo):
         label="Vector Arrow Size:",
     )
 
-    mo.vstack([
-        mo.md("### 🧭 Geospatial Wind Flow Direction & Vector Field"),
-        mo.md(
-            "Each arrow points in the direction of **wind travel (flow heading)**. "
-            "Gridding computes vector averages ($\bar{u}, \bar{v}$) per spatial cell to eliminate track oversampling."
-        ),
-        mo.hstack([grid_res_selector, color_mode_selector, arrow_size_slider], justify="start"),
-    ])
+    mo.vstack(
+        [
+            mo.md("### 🧭 Geospatial Wind Flow Direction & Vector Field"),
+            mo.md(
+                "Each arrow points in the direction of **wind travel (flow heading)**. "
+                "Gridding computes vector averages ($\bar{u}, \bar{v}$) per spatial cell to eliminate track oversampling."
+            ),
+            mo.hstack([grid_res_selector, color_mode_selector, arrow_size_slider], justify="start"),
+        ]
+    )
     return arrow_size_slider, color_mode_selector, grid_res_selector
 
 
@@ -301,21 +277,12 @@ def _(
                 latitude=pl.col("lat_cell"),
                 longitude=pl.col("lon_cell"),
                 wind_speed=(pl.col("u_mean").pow(2) + pl.col("v_mean").pow(2)).sqrt().round(2),
-                wind_dir_deg=(
-                    (pl.arctan2(-pl.col("u_mean"), -pl.col("v_mean")) * (180.0 / math.pi))
-                    % 360
-                ).round(1),
-                wind_flow_deg=(
-                    (pl.arctan2(pl.col("u_mean"), pl.col("v_mean")) * (180.0 / math.pi))
-                    % 360
-                ).round(1),
+                wind_dir_deg=((pl.arctan2(-pl.col("u_mean"), -pl.col("v_mean")) * (180.0 / math.pi)) % 360).round(1),
+                wind_flow_deg=((pl.arctan2(pl.col("u_mean"), pl.col("v_mean")) * (180.0 / math.pi)) % 360).round(1),
             )
             .with_columns(
                 compass_sector=(
-                    pl.when(
-                        pl.col("wind_dir_deg").is_between(337.5, 360)
-                        | pl.col("wind_dir_deg").is_between(0, 22.5)
-                    )
+                    pl.when(pl.col("wind_dir_deg").is_between(337.5, 360) | pl.col("wind_dir_deg").is_between(0, 22.5))
                     .then(pl.lit("N"))
                     .when(pl.col("wind_dir_deg").is_between(22.5, 67.5))
                     .then(pl.lit("NE"))
@@ -337,9 +304,7 @@ def _(
         # Subsampled raw points
         raw_sample_size = min(len(filtered_df), 1500)
         vector_data = (
-            filtered_df.sample(n=raw_sample_size, seed=42)
-            if len(filtered_df) > raw_sample_size
-            else filtered_df
+            filtered_df.sample(n=raw_sample_size, seed=42) if len(filtered_df) > raw_sample_size else filtered_df
         )
 
     # Color encoding configuration

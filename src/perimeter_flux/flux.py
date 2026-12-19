@@ -2,11 +2,13 @@
 
 Mirrors Section 5 of ``doc/acpf_math.md``:
 
-Dual-Sensor CO2 Reconciliation (Section 5.1)
---------------------------------------------
-- Both finite: ``c_i = (c_{i,1} + c_{i,2}) / 2``, ``delta_c_i = |c_{i,1} - c_{i,2}|``.
-- Single finite: fall back to the finite sensor, ``delta_c_i = +inf``, flagged.
-- Flagged iff one sensor missing or ``delta_c_i > max_co2_sensor_diff_ppm``.
+CO2 Sensor Reconciliation (Section 5.1)
+---------------------------------------
+- Both finite: ``c_i = (c_{i,1} + c_{i,2}) / 2``, ``delta_c_i = |c_{i,1} - c_{i,2}|``,
+  flagged iff ``delta_c_i > max_co2_sensor_diff_ppm``.
+- Single finite (typical for 1-sensor ASVs): ``c_i`` equals the finite sensor,
+  ``delta_c_i = NaN``, not flagged.
+- Neither finite: ASV omitted from the period.
 
 Convex Hull, Diamond Extrapolation & Outward Normals (Sections 5.2, 5.3, 5.6)
 -----------------------------------------------------------------------------
@@ -268,12 +270,12 @@ def compute_period_flux(
             flagged_i = diff_i > config.max_co2_sensor_diff_ppm
         elif c1_ok:
             c_i = c1
-            diff_i = float("inf")
-            flagged_i = True
+            diff_i = float("nan")
+            flagged_i = False
         else:
             c_i = c2
-            diff_i = float("inf")
-            flagged_i = True
+            diff_i = float("nan")
+            flagged_i = False
 
         reconciled.append((obs, c1, c2, c_i, diff_i, flagged_i))
 
@@ -300,7 +302,8 @@ def compute_period_flux(
         drifts = [float(r[0].asv_drift_speed_m_s) for r in reconciled if math.isfinite(r[0].asv_drift_speed_m_s)]
         max_drift = max(drifts) if drifts else nan
 
-        max_co2_diff = max(r[4] for r in reconciled)
+        finite_co2_diffs = [r[4] for r in reconciled if math.isfinite(r[4])]
+        max_co2_diff = max(finite_co2_diffs) if finite_co2_diffs else nan
         flagged_ids = tuple(r[0].asv_id for r in reconciled if r[5])
     else:
         xy_m = np.empty((0, 2), dtype=np.float64)

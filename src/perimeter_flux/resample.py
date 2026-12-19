@@ -47,11 +47,10 @@ _REQUIRED_ASV_COLUMNS: tuple[str, ...] = (
     "timestamp",
     "latitude",
     "longitude",
-    "co2_1",
-    "co2_2",
     "u_wind",
     "v_wind",
 )
+_CO2_CHANNEL_COLUMNS: tuple[str, ...] = ("co2_1", "co2_2")
 _OPTIONAL_MET_COLUMNS: tuple[str, ...] = (
     "t_air_k",
     "p_atm_pa",
@@ -228,13 +227,19 @@ def resample_asv_telemetry(
     """Align asynchronous per-ASV telemetry onto the discrete ``period_starts`` grid.
 
     Interpolates sea-level 3D WGS 84 ECEF positions (IDL-safe), wind ``(u, v)``
-    and scalar speed ``s`` (yielding ``wind_constancy``), and dual CO2 channels
-    ``(co2_1, co2_2)`` via time-weighted interval integration. Omits ASV-period
-    rows lacking valid position, valid wind, or at least one valid CO2 sensor.
+    and scalar speed ``s`` (yielding ``wind_constancy``), and CO2 channels
+    (``co2_1``, optional ``co2_2``; single-sensor inputs are typical) via
+    time-weighted interval integration. Missing CO2 channel columns are filled
+    with ``NaN`` in the aligned output. Omits ASV-period rows lacking valid
+    position, valid wind, or at least one valid CO2 sensor.
     """
     missing = [c for c in _REQUIRED_ASV_COLUMNS if c not in asv_telemetry.columns]
     if missing:
         raise ValueError(f"asv_telemetry is missing required columns: {missing}.")
+    has_co2_1 = "co2_1" in asv_telemetry.columns
+    has_co2_2 = "co2_2" in asv_telemetry.columns
+    if not (has_co2_1 or has_co2_2):
+        raise ValueError(f"asv_telemetry must contain at least one CO2 column ({_CO2_CHANNEL_COLUMNS}).")
 
     periods_utc = _to_utc_us_series(period_starts, name="period_start")
     n_periods = periods_utc.len()
@@ -325,11 +330,19 @@ def resample_asv_telemetry(
             )
             constancy[wind_ok] = np.clip(ratio, 0.0, 1.0)
 
-        co2_1_bar = interval_average_channel(
-            t_obs_sec, _series_to_float64(sub["co2_1"]), period_starts_sec, dt_sec, method, max_gap_sec
+        co2_1_bar = (
+            interval_average_channel(
+                t_obs_sec, _series_to_float64(sub["co2_1"]), period_starts_sec, dt_sec, method, max_gap_sec
+            )
+            if has_co2_1
+            else np.full(n_periods, np.nan, dtype=np.float64)
         )
-        co2_2_bar = interval_average_channel(
-            t_obs_sec, _series_to_float64(sub["co2_2"]), period_starts_sec, dt_sec, method, max_gap_sec
+        co2_2_bar = (
+            interval_average_channel(
+                t_obs_sec, _series_to_float64(sub["co2_2"]), period_starts_sec, dt_sec, method, max_gap_sec
+            )
+            if has_co2_2
+            else np.full(n_periods, np.nan, dtype=np.float64)
         )
         co2_ok = np.isfinite(co2_1_bar) | np.isfinite(co2_2_bar)
 

@@ -450,9 +450,7 @@ def compute_acpf_from_aligned(
         mean_transit_hr = np.full(n_periods, nan, dtype=np.float64)
         max_transit_hr = np.full(n_periods, nan, dtype=np.float64)
         is_startup_backfilled = np.zeros(n_periods, dtype=bool)
-        edge_lag_outputs = [
-            tuple(LagrangianEdgeOutput(nan, nan, nan) for _ in r.edges) for r in stage2_results
-        ]
+        edge_lag_outputs = [tuple(LagrangianEdgeOutput(nan, nan, nan) for _ in r.edges) for r in stage2_results]
 
         for k in range(n_periods):
             if not valid_flux[k]:
@@ -638,11 +636,7 @@ def summarize_window(
             .mean()
             .fill_null(float("nan"))
             .alias("mean_storage_flux_tco2_hr"),
-            pl.col("net_cdrr_tco2_hr")
-            .filter(valid_net)
-            .mean()
-            .fill_null(float("nan"))
-            .alias("mean_net_cdrr_tco2_hr"),
+            pl.col("net_cdrr_tco2_hr").filter(valid_net).mean().fill_null(float("nan")).alias("mean_net_cdrr_tco2_hr"),
             pl.col("net_cdrr_tco2_km2_hr")
             .filter(valid_net_km2)
             .mean()
@@ -757,9 +751,7 @@ def compare_flux_methods(
     n_rows = wtt_strict.hourly.height
     dt_hr = config.time_interval.total_seconds() / 3600.0
     if ground_truth_df is not None and ground_truth_df.height > 0:
-        gt_norm = _normalize_ts_col(ground_truth_df, "period_start").select(
-            ["period_start", "expected_cdrr_tco2_hr"]
-        )
+        gt_norm = _normalize_ts_col(ground_truth_df, "period_start").select(["period_start", "expected_cdrr_tco2_hr"])
         gt_aligned = wtt_strict.hourly.select("period_start").join(gt_norm, on="period_start", how="left")
         gt_vals = gt_aligned["expected_cdrr_tco2_hr"].cast(pl.Float64).fill_null(float("nan")).to_numpy()
         gt_out: pl.DataFrame | None = gt_aligned

@@ -201,36 +201,38 @@ def _(ErrorBar, FluxMethod, InterpolationMethod, SCENARIO_NAMES, WindMode, mo):
         label="Max 2-ASV Wind Angle β_w,max (°):",
     )
 
-    mo.vstack([
-        mo.md("### Controls & QA Thresholds"),
-        mo.hstack(
-            [
-                scenario_dropdown,
-                eddy_location_dropdown,
-                flux_method_dropdown,
-                backfill_dropdown,
-                comparison_scope_dropdown,
-                interp_dropdown,
-                wind_mode_dropdown,
-                window_dropdown,
-                max_error_bar_dropdown,
-            ],
-            justify="start",
-            wrap=True,
-        ),
-        mo.hstack(
-            [
-                co2_diff_slider,
-                constancy_slider,
-                wind_dir_slider,
-                mblh_rel_slider,
-                diamond_offset_slider,
-                extrap_wind_angle_slider,
-            ],
-            justify="start",
-            wrap=True,
-        ),
-    ])
+    mo.vstack(
+        [
+            mo.md("### Controls & QA Thresholds"),
+            mo.hstack(
+                [
+                    scenario_dropdown,
+                    eddy_location_dropdown,
+                    flux_method_dropdown,
+                    backfill_dropdown,
+                    comparison_scope_dropdown,
+                    interp_dropdown,
+                    wind_mode_dropdown,
+                    window_dropdown,
+                    max_error_bar_dropdown,
+                ],
+                justify="start",
+                wrap=True,
+            ),
+            mo.hstack(
+                [
+                    co2_diff_slider,
+                    constancy_slider,
+                    wind_dir_slider,
+                    mblh_rel_slider,
+                    diamond_offset_slider,
+                    extrap_wind_angle_slider,
+                ],
+                justify="start",
+                wrap=True,
+            ),
+        ]
+    )
     return (
         backfill_dropdown,
         co2_diff_slider,
@@ -278,11 +280,7 @@ def _(
     wind_mode_dropdown,
     window_dropdown,
 ):
-    vertices = (
-        ACAPULCO_EDDY_VERTICES
-        if eddy_location_dropdown.value == "acapulco"
-        else IDL_EQUATOR_EDDY_VERTICES
-    )
+    vertices = ACAPULCO_EDDY_VERTICES if eddy_location_dropdown.value == "acapulco" else IDL_EQUATOR_EDDY_VERTICES
     asv_df, met_df, scenario_meta = generate_scenario(
         scenario_dropdown.value,
         seed=42,
@@ -348,29 +346,27 @@ def _(
         else ""
     )
     transit_val = kpis["mean_transit_hours"]
-    transit_str = (
-        f"{transit_val:.2f} hr"
-        if isinstance(transit_val, float) and math.isfinite(transit_val)
-        else "n/a"
-    )
+    transit_str = f"{transit_val:.2f} hr" if isinstance(transit_val, float) and math.isfinite(transit_val) else "n/a"
     hourly_chart = build_hourly_cdrr_chart(
         acpf_result.hourly,
         expected_cdrr_tco2_hr=scenario_meta.expected_cdrr_tco2_hr,
         ground_truth_df=scenario_meta.ground_truth_hourly,
     )
 
-    mo.vstack([
-        mo.md(f"### 1. Hourly CDRR & `ErrorBar` Overview — `{scenario_meta.name}`"),
-        mo.md(
-            f"*{scenario_meta.description}*\n\n"
-            f"- **Periods**: {kpis['n_periods']} total, **{kpis['n_stable']}** `stable`, "
-            f"**{kpis['n_included']}** `<= {max_eb.value}`, **{kpis['n_backfilled']}** backfilled "
-            f"| **Mean Transit τ**: {transit_str}\n"
-            f"- **Mean Included Lateral CDRR (Φ_lat)**: {_fmt(kpis['mean_included_lateral_cdrr'])} | "
-            f"**Mean Included Net CDRR (Φ_net)**: {_fmt(kpis['mean_included_net_cdrr'])}{gt_line}"
-        ),
-        mo.ui.altair_chart(hourly_chart, chart_selection=False, legend_selection=False),
-    ])
+    mo.vstack(
+        [
+            mo.md(f"### 1. Hourly CDRR & `ErrorBar` Overview — `{scenario_meta.name}`"),
+            mo.md(
+                f"*{scenario_meta.description}*\n\n"
+                f"- **Periods**: {kpis['n_periods']} total, **{kpis['n_stable']}** `stable`, "
+                f"**{kpis['n_included']}** `<= {max_eb.value}`, **{kpis['n_backfilled']}** backfilled "
+                f"| **Mean Transit τ**: {transit_str}\n"
+                f"- **Mean Included Lateral CDRR (Φ_lat)**: {_fmt(kpis['mean_included_lateral_cdrr'])} | "
+                f"**Mean Included Net CDRR (Φ_net)**: {_fmt(kpis['mean_included_net_cdrr'])}{gt_line}"
+            ),
+            mo.ui.altair_chart(hourly_chart, chart_selection=False, legend_selection=False),
+        ]
+    )
 
 
 @app.cell(hide_code=True)
@@ -419,15 +415,17 @@ def _(get_hour_idx, max_hour_idx, mo, set_hour_idx):
 
 @app.cell(hide_code=True)
 def _(hour_next_btn, hour_prev_btn, hour_slider, mo):
-    mo.vstack([
-        mo.md("### 2. Selected-Hour Polygon, Outward Normals & Per-Edge Flux Map"),
-        mo.hstack(
-            [hour_slider, hour_prev_btn, hour_next_btn],
-            justify="start",
-            align="center",
-            gap=0.5,
-        ),
-    ])
+    mo.vstack(
+        [
+            mo.md("### 2. Selected-Hour Polygon, Outward Normals & Per-Edge Flux Map"),
+            mo.hstack(
+                [hour_slider, hour_prev_btn, hour_next_btn],
+                justify="start",
+                align="center",
+                gap=0.5,
+            ),
+        ]
+    )
 
 
 @app.cell(hide_code=True)
@@ -442,29 +440,35 @@ def _(acpf_result, build_polygon_flux_map, hour_slider, mo, pl):
             acpf_result.hourly,
             selected_period=sel_period,
         )
-        sel_edges = acpf_result.edges.filter(pl.col("period_start") == sel_period).select([
-            "edge_idx",
-            "start_asv_id",
-            "end_asv_id",
-            "edge_length_km",
-            "edge_co2_ppm",
-            "wind_dot_normal_m_s",
-            "edge_outward_flux_tco2_hr",
-        ])
-        _poly_output = mo.vstack([
-            mo.ui.altair_chart(poly_chart, chart_selection=False, legend_selection=False),
-            mo.ui.table(sel_edges, pagination=False),
-        ])
+        sel_edges = acpf_result.edges.filter(pl.col("period_start") == sel_period).select(
+            [
+                "edge_idx",
+                "start_asv_id",
+                "end_asv_id",
+                "edge_length_km",
+                "edge_co2_ppm",
+                "wind_dot_normal_m_s",
+                "edge_outward_flux_tco2_hr",
+            ]
+        )
+        _poly_output = mo.vstack(
+            [
+                mo.ui.altair_chart(poly_chart, chart_selection=False, legend_selection=False),
+                mo.ui.table(sel_edges, pagination=False),
+            ]
+        )
     _poly_output
 
 
 @app.cell(hide_code=True)
 def _(acpf_result, build_storage_cancellation_chart, mo, window_summary):
     storage_chart = build_storage_cancellation_chart(acpf_result.hourly, window_summary)
-    mo.vstack([
-        mo.md("### 3. Flux Decomposition & Rolling Mean Panel (Φ_lat, Φ_stor, Φ_net, Rolling τ_win)"),
-        mo.ui.altair_chart(storage_chart, chart_selection=False, legend_selection=False),
-    ])
+    mo.vstack(
+        [
+            mo.md("### 3. Flux Decomposition & Rolling Mean Panel (Φ_lat, Φ_stor, Φ_net, Rolling τ_win)"),
+            mo.ui.altair_chart(storage_chart, chart_selection=False, legend_selection=False),
+        ]
+    )
 
 
 @app.cell(hide_code=True)
@@ -480,11 +484,13 @@ def _(
         max_co2_sensor_diff_ppm=config.max_co2_sensor_diff_ppm,
     )
     reliability_table = build_sensor_reliability_table(acpf_result.aligned_asvs)
-    mo.vstack([
-        mo.md("### 4. Dual-Sensor CO₂ Comparison & Reliability Table"),
-        mo.ui.altair_chart(co2_chart, chart_selection=False, legend_selection=False),
-        mo.ui.table(reliability_table, pagination=False),
-    ])
+    mo.vstack(
+        [
+            mo.md("### 4. Dual-Sensor CO₂ Comparison & Reliability Table"),
+            mo.ui.altair_chart(co2_chart, chart_selection=False, legend_selection=False),
+            mo.ui.table(reliability_table, pagination=False),
+        ]
+    )
 
 
 @app.cell(hide_code=True)
@@ -508,11 +514,13 @@ def _(
         comparison,
         scope=comparison_scope_dropdown.value,
     )
-    mo.vstack([
-        mo.md("### 5. Method Comparison: Wind-Travel-Time vs. Column Storage"),
-        mo.ui.altair_chart(comp_chart, chart_selection=False, legend_selection=False),
-        mo.ui.table(comparison.metrics_df, pagination=False),
-    ])
+    mo.vstack(
+        [
+            mo.md("### 5. Method Comparison: Wind-Travel-Time vs. Column Storage"),
+            mo.ui.altair_chart(comp_chart, chart_selection=False, legend_selection=False),
+            mo.ui.table(comparison.metrics_df, pagination=False),
+        ]
+    )
 
 
 if __name__ == "__main__":

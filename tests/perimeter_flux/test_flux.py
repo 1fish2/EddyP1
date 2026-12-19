@@ -340,9 +340,9 @@ class TestDualSensorCO2Reconciliation:
         assert res.flagged_co2_asv_ids == ("Oshen3",)
         assert math.isfinite(res.lateral_cdrr_tco2_hr)
 
-    def test_single_sensor_fallback_flags_discrepancy_and_both_nan_omits_asv(self):
+    def test_single_sensor_is_typical_unflagged_and_both_nan_omits_asv(self):
         obs = _make_acapulco_observations()
-        # Oshen3 loses co2_2 -> stays in hull using co2_1, flagged with inf diff
+        # Oshen3 has only co2_1 -> stays in hull as STABLE, diff NaN, not flagged
         obs[2] = ASVObservation(
             asv_id="Oshen3",
             latitude=obs[2].latitude,
@@ -352,14 +352,56 @@ class TestDualSensorCO2Reconciliation:
             co2_1=obs[2].co2_1,
             co2_2=None,
         )
-        res_single = compute_period_flux(obs, 1000.0)
-        assert res_single.error_bar is ErrorBar.CO2_SENSOR_DISCREPANCY
-        assert res_single.n_asvs_total == 6
-        assert res_single.n_asvs_hull == 6
-        assert math.isinf(res_single.max_co2_sensor_diff_ppm)
-        assert res_single.flagged_co2_asv_ids == ("Oshen3",)
+        res_mixed = compute_period_flux(obs, 1000.0)
+        assert res_mixed.error_bar is ErrorBar.STABLE
+        assert res_mixed.n_asvs_total == 6
+        assert res_mixed.n_asvs_hull == 6
+        assert res_mixed.flagged_co2_asv_ids == ()
+        # max_co2_sensor_diff_ppm reflects only finite dual-sensor diffs (0.0 on the other 5 ASVs)
+        assert math.isclose(res_mixed.max_co2_sensor_diff_ppm, 0.0, abs_tol=1e-12)
+        oshen3_detail = next(d for d in res_mixed.asv_details if d.asv_id == "Oshen3")
+        assert math.isnan(oshen3_detail.co2_sensor_diff_ppm)
+        assert oshen3_detail.co2_sensor_flagged is False
 
-        # Oshen3 loses BOTH sensors -> omitted from period, remaining 5 ASVs are STABLE
+        # All ASVs single-sensor (3-ASV triangle): STABLE, max_co2_sensor_diff_ppm is NaN
+        tri_obs = [
+            ASVObservation(
+                asv_id=o.asv_id,
+                latitude=o.latitude,
+                longitude=o.longitude,
+                u_wind=o.u_wind,
+                v_wind=o.v_wind,
+                co2_1=o.co2_1,
+                co2_2=None,
+            )
+            for o in (obs[0], obs[2], obs[4])
+        ]
+        res_tri = compute_period_flux(tri_obs, 1000.0)
+        assert res_tri.error_bar is ErrorBar.STABLE
+        assert res_tri.n_asvs_total == 3
+        assert res_tri.n_asvs_hull == 3
+        assert math.isnan(res_tri.max_co2_sensor_diff_ppm)
+        assert res_tri.flagged_co2_asv_ids == ()
+        assert math.isfinite(res_tri.lateral_cdrr_tco2_hr)
+
+        # Mixed fleet where a 2-sensor ASV actually disagrees still flags CO2_SENSOR_DISCREPANCY
+        c_mid = obs[0].co2_1
+        assert c_mid is not None
+        obs[0] = ASVObservation(
+            asv_id="Oshen1",
+            latitude=obs[0].latitude,
+            longitude=obs[0].longitude,
+            u_wind=obs[0].u_wind,
+            v_wind=obs[0].v_wind,
+            co2_1=c_mid - 1.5,
+            co2_2=c_mid + 1.5,
+        )
+        res_mixed_fault = compute_period_flux(obs, 1000.0)
+        assert res_mixed_fault.error_bar is ErrorBar.CO2_SENSOR_DISCREPANCY
+        assert math.isclose(res_mixed_fault.max_co2_sensor_diff_ppm, 3.0, abs_tol=1e-12)
+        assert res_mixed_fault.flagged_co2_asv_ids == ("Oshen1",)
+
+        # Oshen3 loses BOTH sensors -> omitted from period, remaining 5 ASVs are checked normally
         obs[2] = ASVObservation(
             asv_id="Oshen3",
             latitude=obs[2].latitude,
@@ -369,6 +411,7 @@ class TestDualSensorCO2Reconciliation:
             co2_1=float("nan"),
             co2_2=float("nan"),
         )
+        obs[0] = _make_acapulco_observations()[0]
         res_omitted = compute_period_flux(obs, 1000.0)
         assert res_omitted.error_bar is ErrorBar.STABLE
         assert res_omitted.n_asvs_total == 5

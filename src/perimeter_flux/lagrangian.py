@@ -278,9 +278,8 @@ def trace_parcel_back_trajectory(
         use_quadratic_grazing = m == period_idx and float(np.dot(-w_bar, n_e_exit)) >= 0.0
 
         alpha_star: float | None = None
-        is_stationary = (
-            hull_hi.vertices_xy.shape == hull_lo.vertices_xy.shape
-            and np.allclose(hull_hi.vertices_xy, hull_lo.vertices_xy, atol=1e-9, rtol=0.0)
+        is_stationary = hull_hi.vertices_xy.shape == hull_lo.vertices_xy.shape and np.allclose(
+            hull_hi.vertices_xy, hull_lo.vertices_xy, atol=1e-9, rtol=0.0
         )
 
         def _pt_at(
@@ -302,6 +301,7 @@ def trace_parcel_back_trajectory(
                 if t_exit is not None and 0.0 <= t_exit <= alpha_max * step_dt + 1e-9:
                     alpha_star = min(alpha_max, max(0.0, t_exit / step_dt))
         else:
+
             def _signed_at(
                 alpha: float,
                 _h_hi: _ProjectedHull = hull_hi,
@@ -311,9 +311,7 @@ def trace_parcel_back_trajectory(
                 pt = _pt_at(alpha)
                 if _stat:
                     return _signed_inward_distance(pt, _h_hi)
-                return (1.0 - alpha) * _signed_inward_distance(pt, _h_hi) + alpha * _signed_inward_distance(
-                    pt, _h_lo
-                )
+                return (1.0 - alpha) * _signed_inward_distance(pt, _h_hi) + alpha * _signed_inward_distance(pt, _h_lo)
 
             a_peak = 0.0
             if use_quadratic_grazing:
@@ -561,8 +559,12 @@ def compute_lagrangian_flux_series(
         # Lazy per-period cache projecting historical hulls into Period k's ENU frame
         projected_cache: dict[int, _ProjectedHull | None] = {}
 
-        def _get_hull(m_idx: int, _k: int = k, _rk: PeriodFluxResult = r_k,
-                      _cache: dict[int, _ProjectedHull | None] = projected_cache) -> _ProjectedHull | None:
+        def _get_hull(
+            m_idx: int,
+            _k: int = k,
+            _rk: PeriodFluxResult = r_k,
+            _cache: dict[int, _ProjectedHull | None] = projected_cache,
+        ) -> _ProjectedHull | None:
             if m_idx not in _cache:
                 r_m = stage2_results[m_idx]
                 same_origin = m_idx == _k or (

@@ -106,11 +106,7 @@ def compute_kpis(
     included_df = eb_typed.filter(pl.col("error_bar") <= max_error_bar)
     n_stable = stable_df.height
     n_included = included_df.height
-    n_backfilled = (
-        int(hourly_df["is_startup_backfilled"].sum())
-        if "is_startup_backfilled" in hourly_df.columns
-        else 0
-    )
+    n_backfilled = int(hourly_df["is_startup_backfilled"].sum()) if "is_startup_backfilled" in hourly_df.columns else 0
 
     def _col_mean(df: pl.DataFrame, col: str) -> float:
         if col not in df.columns:
@@ -126,11 +122,15 @@ def compute_kpis(
 
     eff_expected = expected_cdrr_tco2_hr
     if eff_expected is None and ground_truth_df is not None and ground_truth_df.height > 0:
-        gt_joined = included_df.select(["period_start", "net_cdrr_tco2_hr"]).join(
-            ground_truth_df.select(["period_start", "expected_cdrr_tco2_hr"]),
-            on="period_start",
-            how="inner",
-        ).filter(pl.col("net_cdrr_tco2_hr").is_finite() & pl.col("expected_cdrr_tco2_hr").is_finite())
+        gt_joined = (
+            included_df.select(["period_start", "net_cdrr_tco2_hr"])
+            .join(
+                ground_truth_df.select(["period_start", "expected_cdrr_tco2_hr"]),
+                on="period_start",
+                how="inner",
+            )
+            .filter(pl.col("net_cdrr_tco2_hr").is_finite() & pl.col("expected_cdrr_tco2_hr").is_finite())
+        )
         if gt_joined.height > 0:
             eff_expected = float(gt_joined["expected_cdrr_tco2_hr"].to_numpy().mean())
             valid_inc_net = float(gt_joined["net_cdrr_tco2_hr"].to_numpy().mean())
@@ -138,11 +138,7 @@ def compute_kpis(
         else:
             err = None
     else:
-        err = (
-            (mean_inc_net - eff_expected)
-            if (eff_expected is not None and math.isfinite(mean_inc_net))
-            else None
-        )
+        err = (mean_inc_net - eff_expected) if (eff_expected is not None and math.isfinite(mean_inc_net)) else None
     return {
         "n_periods": n_periods,
         "n_stable": n_stable,
@@ -159,7 +155,7 @@ def compute_kpis(
 
 
 def build_sensor_reliability_table(aligned_asvs_df: pl.DataFrame) -> pl.DataFrame:
-    """Build a per-ASV dual-CO2 sensor reliability summary table (real ASVs only)."""
+    """Build a per-ASV CO2 sensor reliability summary table (real ASVs only)."""
     schema = pl.Schema(
         {
             "asv_id": pl.String,
@@ -178,12 +174,13 @@ def build_sensor_reliability_table(aligned_asvs_df: pl.DataFrame) -> pl.DataFram
 
     finite_diff = pl.when(pl.col("co2_sensor_diff_ppm").is_finite()).then(pl.col("co2_sensor_diff_ppm"))
     finite_const = pl.when(pl.col("wind_constancy").is_finite()).then(pl.col("wind_constancy"))
+    is_single_sensor = pl.col("co2_1").is_finite() ^ pl.col("co2_2").is_finite()
     return (
         real_df.group_by("asv_id")
         .agg(
             pl.len().cast(pl.Int64).alias("n_periods"),
             pl.col("co2_sensor_flagged").sum().cast(pl.Int64).alias("n_flagged_periods"),
-            pl.col("co2_sensor_diff_ppm").is_infinite().sum().cast(pl.Int64).alias("n_single_sensor_periods"),
+            is_single_sensor.sum().cast(pl.Int64).alias("n_single_sensor_periods"),
             finite_diff.max().round(3).alias("max_finite_diff_ppm"),
             finite_diff.mean().round(3).alias("mean_finite_diff_ppm"),
             finite_const.mean().round(3).alias("mean_wind_constancy"),
@@ -387,9 +384,7 @@ def build_polygon_flux_map(
                 alt.Tooltip("lagrangian_cdrr_tco2_hr:Q", format=".2f", title="Lagrangian Edge CDRR (tCO₂/hr)")
             )
         if "edge_mean_transit_hours" in edges_p.columns:
-            edge_tooltips.append(
-                alt.Tooltip("edge_mean_transit_hours:Q", format=".2f", title="Edge Mean Transit (hr)")
-            )
+            edge_tooltips.append(alt.Tooltip("edge_mean_transit_hours:Q", format=".2f", title="Edge Mean Transit (hr)"))
 
         if finite_edges.height > 0:
             # Hull perimeter segments colored by outward edge flux (blue = inflow, red = outflow)
@@ -693,13 +688,21 @@ def build_co2_sensor_comparison_chart(
     *,
     max_co2_sensor_diff_ppm: float = 2.0,
 ) -> alt.VConcatChart:
-    """Build Panel 4: per-ASV co2_1 vs. co2_2 channels and |co2_1 - co2_2| discrepancy vs. threshold."""
+    """Build Panel 4: per-ASV CO2 channels and dual-sensor |co2_1 - co2_2| discrepancy vs. threshold."""
     real_asvs_df = aligned_asvs_df.filter(~pl.col("asv_id").str.starts_with(PSEUDO_ASV_PREFIX))
     clean = _sanitize_for_altair(real_asvs_df)
 
-    # Top panel: dual channels co2_1 (solid) vs co2_2 (dashed) per ASV
+    has_dual_pairs = real_asvs_df.filter(pl.col("co2_sensor_diff_ppm").is_finite()).height > 0
+    has_co2_2 = real_asvs_df.filter(pl.col("co2_2").is_finite()).height > 0
+
+    # Top panel: co2_1 (solid) and optional co2_2 (dashed) per ASV
     channels_long = clean.select(["period_start", "asv_id", "co2_1", "co2_2"]).unpivot(
         index=["period_start", "asv_id"], variable_name="channel", value_name="co2_ppm"
+    )
+    top_title = (
+        "Per-ASV Dual-Sensor CO₂ Channels (co2_1 solid, co2_2 dashed)"
+        if has_co2_2
+        else "Per-ASV CO₂ Channel (Single-Sensor Configuration: co2_1 only)"
     )
     top_panel = (
         alt.Chart(channels_long)
@@ -720,19 +723,23 @@ def build_co2_sensor_comparison_chart(
                 alt.Tooltip("co2_ppm:Q", format=".2f", title="CO₂ (ppm)"),
             ],
         )
-        .properties(title="Per-ASV Dual-Sensor CO₂ Channels (co2_1 solid, co2_2 dashed)", width=760, height=230)
+        .properties(title=top_title, width=760, height=230)
     )
 
-    # Bottom panel: finite |co2_1 - co2_2| plus single-sensor fallback markers
-    # Separate finite diff from infinite (single-sensor missing) before sanitizing to avoid JSON Infinity
+    # Bottom panel: finite |co2_1 - co2_2| plus neutral single-sensor markers only for
+    # ASVs that otherwise report dual-sensor pairs (so 1-sensor fleets stay uncluttered).
     finite_diffs = real_asvs_df.filter(pl.col("co2_sensor_diff_ppm").is_finite())
+    dual_asv_ids = finite_diffs["asv_id"].unique().to_list() if finite_diffs.height > 0 else []
     max_finite = float(finite_diffs["co2_sensor_diff_ppm"].to_numpy().max()) if finite_diffs.height > 0 else 0.0
-    fallback_y = max(max_co2_sensor_diff_ppm * 1.25, max_finite * 1.05, 2.5)
+    single_y = max(max_co2_sensor_diff_ppm * 1.25, max_finite * 1.05, 2.5)
 
+    single_sensor_mask = (pl.col("co2_1").is_finite() ^ pl.col("co2_2").is_finite()) & pl.col("asv_id").is_in(
+        dual_asv_ids
+    )
     single_sensor_df = _sanitize_for_altair(
-        real_asvs_df.filter(pl.col("co2_sensor_diff_ppm").is_infinite()).with_columns(
-            pl.lit(fallback_y).alias("fallback_y"),
-            pl.lit("Single-sensor fallback (missing channel)").alias("status"),
+        real_asvs_df.filter(single_sensor_mask).with_columns(
+            pl.lit(single_y).alias("single_y"),
+            pl.lit("Single active CO₂ sensor (unflagged)").alias("status"),
         )
     )
 
@@ -758,12 +765,12 @@ def build_co2_sensor_comparison_chart(
         .encode(y="y:Q")
     )
 
-    fallback_marks = (
+    single_marks = (
         alt.Chart(single_sensor_df)
-        .mark_point(shape="cross", size=120, strokeWidth=2.5)
+        .mark_point(shape="circle", size=70, filled=False, strokeWidth=1.8)
         .encode(
             x=alt.X("period_start:T", title="UTC Period Start"),
-            y=alt.Y("fallback_y:Q", title="|co2_1 - co2_2| (ppm)"),
+            y=alt.Y("single_y:Q", title="|co2_1 - co2_2| (ppm)"),
             color=alt.Color("asv_id:N", legend=None),
             tooltip=[
                 alt.Tooltip("period_start:T", title="Period (UTC)"),
@@ -773,8 +780,13 @@ def build_co2_sensor_comparison_chart(
         )
     )
 
-    bottom_panel = (diff_line + thresh_rule + fallback_marks).properties(
-        title=f"Dual-Sensor CO₂ Discrepancy vs. Threshold ({max_co2_sensor_diff_ppm:.1f} ppm; × = single-sensor fallback)",
+    bottom_title = (
+        f"Dual-Sensor CO₂ Discrepancy vs. Threshold ({max_co2_sensor_diff_ppm:.1f} ppm; ○ = single active sensor)"
+        if has_dual_pairs
+        else "Dual-Sensor CO₂ Discrepancy (N/A — single active CO₂ sensor per ASV; no discrepancies)"
+    )
+    bottom_panel = (diff_line + thresh_rule + single_marks).properties(
+        title=bottom_title,
         width=760,
         height=210,
     )

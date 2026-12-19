@@ -314,6 +314,42 @@ class TestResampleASVTelemetry:
         np.testing.assert_allclose(oshen1["co2_1"].to_numpy(), [415.5, 416.5], atol=1e-12)
         assert np.all(np.isnan(oshen1["co2_2"].to_numpy()))
 
+    def test_optional_co2_2_omitted_and_only_co2_2_present(self):
+        base = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
+        times = [base, base + timedelta(hours=1), base + timedelta(hours=2)]
+
+        # Typical Phase 1 single-sensor schema: co2_2 column omitted completely
+        df_no_c2 = pl.DataFrame(
+            {
+                "asv_id": ["Oshen1"] * 3,
+                "timestamp": times,
+                "latitude": [13.4] * 3,
+                "longitude": [-101.7] * 3,
+                "co2_1": [415.0, 416.0, 417.0],
+                "u_wind": [5.0] * 3,
+                "v_wind": [1.0] * 3,
+            }
+        ).with_columns(pl.col("timestamp").cast(pl.Datetime("us", "UTC")))
+
+        aligned_no_c2 = resample_asv_telemetry(df_no_c2, _utc_hours(2, base), ACPFConfig())
+        assert aligned_no_c2.height == 2
+        assert "co2_2" in aligned_no_c2.columns
+        np.testing.assert_allclose(aligned_no_c2["co2_1"].to_numpy(), [415.5, 416.5], atol=1e-12)
+        assert np.all(np.isnan(aligned_no_c2["co2_2"].to_numpy()))
+
+        # Only co2_2 present (co2_1 omitted) also accepted
+        df_only_c2 = df_no_c2.rename({"co2_1": "co2_2"})
+        aligned_only_c2 = resample_asv_telemetry(df_only_c2, _utc_hours(2, base), ACPFConfig())
+        assert aligned_only_c2.height == 2
+        assert "co2_1" in aligned_only_c2.columns
+        assert np.all(np.isnan(aligned_only_c2["co2_1"].to_numpy()))
+        np.testing.assert_allclose(aligned_only_c2["co2_2"].to_numpy(), [415.5, 416.5], atol=1e-12)
+
+        # Neither co2_1 nor co2_2 present raises ValueError
+        df_no_co2 = df_no_c2.drop("co2_1")
+        with pytest.raises(ValueError, match="co2"):
+            resample_asv_telemetry(df_no_co2, _utc_hours(2, base), ACPFConfig())
+
 
 class TestResampleMetSeries:
     """Verify meteorological time series direct match and interval-integral alignment."""

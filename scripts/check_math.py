@@ -53,9 +53,7 @@ _SAFE_MATHRM_RE = re.compile(
     r"\\mathrm\{\s*(?:[MGt]?CO(?:\s*_\s*2)?)\s*\}"
     r"|\\mu\s*\\mathrm\{\s*(?:m|g|L|mol|atm|s|K)\s*\}"
 )
-_MICRO_PREFIX_RE = re.compile(
-    r"\\mu(?=\s*\\(?:" + "|".join(_TEXT_COMMANDS) + r")(?![A-Za-z])\s*\{)"
-)
+_MICRO_PREFIX_RE = re.compile(r"\\mu(?=\s*\\(?:" + "|".join(_TEXT_COMMANDS) + r")(?![A-Za-z])\s*\{)")
 _CURRENCY_RE = re.compile(r"^\$\d+(?:[.,]\d+)?(?:\s|$|[.,;:)])")
 _ENV_VAR_RE = re.compile(r"^\$[A-Z_][A-Z0-9_]+(?:\b|$)")
 
@@ -150,9 +148,7 @@ def _leading_spaces(line: str) -> int:
     return len(line) - len(line.lstrip(" "))
 
 
-def _iter_command_brace_args(
-    text: str, pattern: re.Pattern[str]
-) -> list[tuple[int, int, str]]:
+def _iter_command_brace_args(text: str, pattern: re.Pattern[str]) -> list[tuple[int, int, str]]:
     """Return non-overlapping (arg_start, arg_end, arg_body) for balanced {...} macro arguments."""
     results: list[tuple[int, int, str]] = []
     last_end = 0
@@ -319,20 +315,13 @@ def _outside_code_has_double_dollar(line: str) -> int | None:
                 continue
             pos = run_end
             continue
-        if (
-            ch == "$"
-            and pos + 1 < len(line)
-            and line[pos + 1] == "$"
-            and _is_unescaped(line, pos)
-        ):
+        if ch == "$" and pos + 1 < len(line) and line[pos + 1] == "$" and _is_unescaped(line, pos):
             return pos
         pos += 1
     return None
 
 
-def _line_col_from_offset(
-    line_starts: list[tuple[int, int]], offset: int
-) -> tuple[int, int]:
+def _line_col_from_offset(line_starts: list[tuple[int, int]], offset: int) -> tuple[int, int]:
     """Map paragraph-relative character offset to 1-based (line, column)."""
     if not line_starts:
         return 1, 1
@@ -381,11 +370,7 @@ def _check_text_underscores(
     for arg_start, _arg_end, arg_body in _iter_command_brace_args(body, _TEXT_CMD_RE):
         pos = 0
         while pos < len(arg_body):
-            if (
-                arg_body[pos] == "\\"
-                and pos + 1 < len(arg_body)
-                and arg_body[pos + 1] == "_"
-            ):
+            if arg_body[pos] == "\\" and pos + 1 < len(arg_body) and arg_body[pos + 1] == "_":
                 positions.add(arg_start + pos)
                 positions.add(arg_start + pos + 1)
                 line_no, col = _line_col_from_offset(line_starts, arg_start + pos)
@@ -463,9 +448,7 @@ def _check_math_body(
 
     if is_display and line_starts:
         for line_idx, raw_row in enumerate(body.split("\n")):
-            if line_idx < len(line_starts) and _SETEXT_LINE_RE.fullmatch(
-                raw_row.strip()
-            ):
+            if line_idx < len(line_starts) and _SETEXT_LINE_RE.fullmatch(raw_row.strip()):
                 line_no = line_starts[line_idx][0]
                 col = _leading_spaces(raw_row) + 1
                 issues.append(
@@ -504,24 +487,16 @@ def _check_math_body(
                     )
                 else:
                     next_nl = body.find("\n", pos + 2)
-                    after = (
-                        body[pos + 2 :] if next_nl == -1 else body[pos + 2 : next_nl]
-                    )
+                    after = body[pos + 2 :] if next_nl == -1 else body[pos + 2 : next_nl]
                     if after.strip():
-                        extra = (
-                            " (including spacing arguments like [8pt])"
-                            if after.lstrip().startswith("[")
-                            else ""
-                        )
+                        extra = " (including spacing arguments like [8pt])" if after.lstrip().startswith("[") else ""
                         issues.append(
                             MathIssue(
                                 path=path,
                                 line=line_no,
                                 column=col,
                                 rule="row-break-not-eol",
-                                message=(
-                                    f"Put '\\\\' at the very end of each physical row line{extra}."
-                                ),
+                                message=f"Put '\\\\' at the very end of each physical row line{extra}.",
                                 snippet=_snippet(after),
                             )
                         )
@@ -679,26 +654,20 @@ def _scan_links_in_segment(
         if seg[pos] == "\\" and pos + 1 < len(seg):
             pos += 2
             continue
-        if seg[pos] == "[" and (
-            pos == 0 or seg[pos - 1] != "!" or not _is_unescaped(seg, pos - 1)
-        ):
+        if seg[pos] == "[" and (pos == 0 or seg[pos - 1] != "!" or not _is_unescaped(seg, pos - 1)):
             close_br = _find_matching_bracket(pos)
             if close_br is not None and close_br + 1 < len(seg):
                 nxt = seg[close_br + 1]
                 if nxt == "(":
                     dest_end = _find_link_dest_end(close_br + 1)
                     if dest_end is not None:
-                        links.append(
-                            _LinkSpan(pos + 1, close_br, close_br + 1, dest_end)
-                        )
+                        links.append(_LinkSpan(pos + 1, close_br, close_br + 1, dest_end))
                         pos = close_br + 1
                         continue
                 elif nxt == "[":
                     ref_end = _find_matching_bracket(close_br + 1)
                     if ref_end is not None:
-                        links.append(
-                            _LinkSpan(pos + 1, close_br, close_br + 1, ref_end + 1)
-                        )
+                        links.append(_LinkSpan(pos + 1, close_br, close_br + 1, ref_end + 1))
                         pos = close_br + 1
                         continue
         pos += 1
@@ -751,14 +720,10 @@ def _match_emphasis(
             prev_ch = _effective_char(pos - 1)
             next_ch = _effective_char(end)
             left_flank = not next_ch.isspace() and (
-                not _is_punctuation(next_ch)
-                or prev_ch.isspace()
-                or _is_punctuation(prev_ch)
+                not _is_punctuation(next_ch) or prev_ch.isspace() or _is_punctuation(prev_ch)
             )
             right_flank = not prev_ch.isspace() and (
-                not _is_punctuation(prev_ch)
-                or next_ch.isspace()
-                or _is_punctuation(next_ch)
+                not _is_punctuation(prev_ch) or next_ch.isspace() or _is_punctuation(next_ch)
             )
             if ch == "*":
                 can_open = left_flank
@@ -896,9 +861,7 @@ def _split_table_cells(
                 pos += 1
             continue
         if ch == "|":
-            cells.append(
-                (seg[cell_start:pos], [(line_no, -(cell_start + col_offset - 1))])
-            )
+            cells.append((seg[cell_start:pos], [(line_no, -(cell_start + col_offset - 1))]))
             cell_start = pos + 1
         pos += 1
     cells.append((seg[cell_start:], [(line_no, -(cell_start + col_offset - 1))]))
@@ -968,9 +931,7 @@ def _process_inline_segment(
                             snippet=_snippet(seg[pos:closed_end]),
                         )
                     )
-                    span = _ProtectedSpan(
-                        "math", pos, closed_end, body=body, is_backtick_math=True
-                    )
+                    span = _ProtectedSpan("math", pos, closed_end, body=body, is_backtick_math=True)
                     protected.append(span)
                     math_spans.append(span)
                     block_costs.append(1 + body.count("{"))
@@ -985,11 +946,7 @@ def _process_inline_segment(
                 close_pos: int | None = None
                 scan = pos + 1
                 while scan < line_end:
-                    if (
-                        seg[scan] == "$"
-                        and _is_unescaped(seg, scan)
-                        and (scan + 1 >= line_end or seg[scan + 1] != "$")
-                    ):
+                    if seg[scan] == "$" and _is_unescaped(seg, scan) and (scan + 1 >= line_end or seg[scan + 1] != "$"):
                         close_pos = scan
                         break
                     scan += 1
@@ -1063,9 +1020,7 @@ def _process_inline_segment(
                             snippet=_snippet(seg[max(0, sp.start - 10) : sp.end + 5]),
                         )
                     )
-                elif prev_ch in ("/", "-") and (
-                    sp.start < 2 or seg[sp.start - 2] != "\\"
-                ):
+                elif prev_ch in ("/", "-") and (sp.start < 2 or seg[sp.start - 2] != "\\"):
                     issues.append(
                         MathIssue(
                             path=path,
@@ -1080,11 +1035,7 @@ def _process_inline_segment(
                         )
                     )
 
-            if (
-                sp.body.rstrip().endswith(")")
-                and sp.end < len(seg)
-                and seg[sp.end] == ")"
-            ):
+            if sp.body.rstrip().endswith(")") and sp.end < len(seg) and seg[sp.end] == ")":
                 end_line, end_col = _line_col_from_offset(line_starts, sp.end - 1)
                 issues.append(
                     MathIssue(
@@ -1169,20 +1120,14 @@ def _process_inline_segment(
     return True
 
 
-def _next_continues_ordered_list(
-    lines: list[str], close_idx: int, ordered_frame: _ListFrame
-) -> bool:
+def _next_continues_ordered_list(lines: list[str], close_idx: int, ordered_frame: _ListFrame) -> bool:
     for idx in range(close_idx + 1, len(lines)):
         line = lines[idx]
         if not line.strip():
             continue
         if _ORDERED_LIST_RE.match(line):
             return True
-        if (
-            _HEADING_RE.match(line)
-            or _THEMATIC_BREAK_RE.match(line)
-            or _FENCE_OPEN_RE.match(line)
-        ):
+        if _HEADING_RE.match(line) or _THEMATIC_BREAK_RE.match(line) or _FENCE_OPEN_RE.match(line):
             return False
         return _leading_spaces(line) >= ordered_frame.content_col
     return False
@@ -1244,14 +1189,10 @@ def _finalize_display_block(
                 snippet=_snippet(body),
             )
         )
-    _check_math_body(
-        body, is_display=True, path=path, line_starts=line_starts, issues=issues
-    )
+    _check_math_body(body, is_display=True, path=path, line_starts=line_starts, issues=issues)
 
 
-def check_markdown(
-    text: str, path: pathlib.Path = pathlib.Path("<stdin>")
-) -> FileReport:
+def check_markdown(text: str, path: pathlib.Path = pathlib.Path("<stdin>")) -> FileReport:
     """Analyze Markdown text for all GEMINI.md LaTeX portability issues."""
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     raw_lines = normalized.split("\n")
@@ -1298,9 +1239,7 @@ def check_markdown(
             ln, ln_text, col_off = para_lines[0]
             has_math = False
             for cell_text, cell_starts in _split_table_cells(ln_text, ln, col_off):
-                if _process_inline_segment(
-                    cell_text, cell_starts, path, issues, block_costs
-                ):
+                if _process_inline_segment(cell_text, cell_starts, path, issues, block_costs):
                     has_math = True
         else:
             joined_parts: list[str] = []
@@ -1310,9 +1249,7 @@ def check_markdown(
                 starts.append((ln, cursor - (col_off - 1)))
                 joined_parts.append(ln_text)
                 cursor += len(ln_text) + 1
-            has_math = _process_inline_segment(
-                "\n".join(joined_parts), starts, path, issues, block_costs
-            )
+            has_math = _process_inline_segment("\n".join(joined_parts), starts, path, issues, block_costs)
         if has_math and list_stack:
             list_stack[-1].item_has_inline_math = True
         para_lines.clear()
@@ -1513,10 +1450,7 @@ def check_markdown(
         if (
             _HEADING_RE.match(line)
             or _THEMATIC_BREAK_RE.match(line)
-            or (
-                _BLOCKQUOTE_RE.match(line)
-                and leading < (list_stack[-1].content_col if list_stack else 4)
-            )
+            or (_BLOCKQUOTE_RE.match(line) and leading < (list_stack[-1].content_col if list_stack else 4))
         ):
             _flush_paragraph()
             list_stack.clear()
@@ -1531,18 +1465,11 @@ def check_markdown(
         if ord_match and (not para_lines or saw_blank or ord_match.group(2) == "1"):
             _flush_paragraph()
             content_col = (
-                len(ord_match.group(1))
-                + len(ord_match.group(2))
-                + len(ord_match.group(3))
-                + len(ord_match.group(4))
+                len(ord_match.group(1)) + len(ord_match.group(2)) + len(ord_match.group(3)) + len(ord_match.group(4))
             )
             while list_stack and list_stack[-1].content_col > leading:
                 list_stack.pop()
-            if (
-                list_stack
-                and list_stack[-1].kind == "ordered"
-                and list_stack[-1].indent == leading
-            ):
+            if list_stack and list_stack[-1].kind == "ordered" and list_stack[-1].indent == leading:
                 list_stack[-1] = _ListFrame("ordered", leading, content_col)
             else:
                 list_stack.append(_ListFrame("ordered", leading, content_col))
@@ -1557,11 +1484,7 @@ def check_markdown(
             content_col = len(bul_match.group(1)) + 1 + len(bul_match.group(3))
             while list_stack and list_stack[-1].content_col > leading:
                 list_stack.pop()
-            if (
-                list_stack
-                and list_stack[-1].kind == "bullet"
-                and list_stack[-1].indent == leading
-            ):
+            if list_stack and list_stack[-1].kind == "bullet" and list_stack[-1].indent == leading:
                 list_stack[-1] = _ListFrame("bullet", leading, content_col)
             else:
                 list_stack.append(_ListFrame("bullet", leading, content_col))
@@ -1575,9 +1498,7 @@ def check_markdown(
             _flush_paragraph()
             while list_stack and leading < list_stack[-1].content_col:
                 list_stack.pop()
-        elif line.lstrip(" ").startswith("|") or (
-            para_lines and para_lines[0][1].lstrip(" ").startswith("|")
-        ):
+        elif line.lstrip(" ").startswith("|") or (para_lines and para_lines[0][1].lstrip(" ").startswith("|")):
             _flush_paragraph()
 
         para_lines.append((line_no, line, 1))
@@ -1608,8 +1529,7 @@ def check_markdown(
                 column=1,
                 rule="file-brace-budget",
                 message=(
-                    f"File uses {total_units}/{MAX_FILE_BRACE_UNITS} brace units across "
-                    f"{len(block_costs)} math blocks."
+                    f"File uses {total_units}/{MAX_FILE_BRACE_UNITS} brace units across {len(block_costs)} math blocks."
                 ),
                 snippet=f"{total_units}/{MAX_FILE_BRACE_UNITS} brace units",
             )
@@ -1645,9 +1565,7 @@ def _resolve_paths(raw_paths: Sequence[str]) -> list[pathlib.Path]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run Markdown LaTeX portability checks on target files and report all occurrences."""
-    parser = argparse.ArgumentParser(
-        description="Check Markdown files for GEMINI.md LaTeX portability problems."
-    )
+    parser = argparse.ArgumentParser(description="Check Markdown files for GEMINI.md LaTeX portability problems.")
     parser.add_argument(
         "paths",
         nargs="*",
@@ -1665,10 +1583,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"{len(report.issues)} issue(s))"
         )
         for issue in report.issues:
-            print(
-                f"  {issue.path}:{issue.line}:{issue.column}: "
-                f"[{issue.rule}] {issue.message} | {issue.snippet}"
-            )
+            print(f"  {issue.path}:{issue.line}:{issue.column}: [{issue.rule}] {issue.message} | {issue.snippet}")
         total_issues += len(report.issues)
 
     print(f"Checked {len(paths)} file(s): {total_issues} portability issue(s) found.")

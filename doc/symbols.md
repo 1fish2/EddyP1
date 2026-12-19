@@ -114,13 +114,13 @@ To help readers from diverse scientific and engineering backgrounds read [acpf_m
 | $b _ i(t)$ | `co2_bias_ppm` *(proposed)* | ppm | Time-varying systematic calibration bias of reconciled CO₂ on ASV $i$ relative to the fleet reference. |
 | $c _ {\text{down}}$ | `c_down` | ppm | Linearly interpolated dry-air CO₂ mole fraction at downwind quadrature point $\mathbf{p} _ {\text{exit}}$ at $t _ {\text{mid},k}$. |
 | $c _ i$ | `co2_ppm` | ppm | Reconciled dry-air CO₂ mole fraction for ASV $i$. |
-| $c _ {i,1},\thinspace c _ {i,2}$ | `co2_1`, `co2_2` | ppm | Period-averaged dry-air CO₂ mole fractions (μmol mol⁻¹) from sensors 1 and 2 on ASV $i$. |
+| $c _ {i,1},\thinspace c _ {i,2}$ | `co2_1`, `co2_2` | ppm | Period-averaged dry-air CO₂ mole fractions (μmol mol⁻¹) from sensor 1 and optional sensor 2 on ASV $i$ (`NaN` when absent). |
 | $\bar{c} _ {\text{box},k}$ | `box_mean_co2_ppm` | ppm | Spatial mean CO₂ mole fraction across all valid ASVs in period $k$. |
 | $\bar{c} _ e$ | `edge_co2_ppm` | ppm | Mean dry-air CO₂ mole fraction along hull edge $e$. |
 | $c _ {\text{ref}}$ | `co2_ref_ppm` | ppm | Reference hull-mean background CO₂ mole fraction subtracted before edge flux multiplication. |
 | $c _ {\text{up}}$ | `upwind_co2_ppm` | ppm | Interpolated upwind hull boundary CO₂ mole fraction at $(\mathbf{x} _ {\text{up}}, t _ {\text{up}})$ (or early-window mean during startup backfill). |
 | $\Delta c _ {\text{sig}}$ | `co2_drawdown_signal_ppm` *(proposed)* | ppm | True bulk-MBL cross-eddy dry-air CO₂ drawdown signal $(c _ {\text{upwind}} - c _ {\text{downwind}} > 0\text{ for ocean uptake})$. |
-| $\delta c _ i$ | `co2_sensor_diff_ppm` | ppm | Absolute dual-sensor discrepancy $\lvert c _ {i,1} - c _ {i,2} \rvert$ on ASV $i$. |
+| $\delta c _ i$ | `co2_sensor_diff_ppm` | ppm | Absolute dual-sensor discrepancy $\lvert c _ {i,1} - c _ {i,2} \rvert$ when both sensors are finite (`NaN` and unflagged for single-sensor ASVs). |
 | $D _ w$ | `wind_divergence_m2_s` | m² s⁻¹ | Raw discrete horizontal wind divergence around the hull using local per-ASV edge winds $\mathbf{w} _ {e,\text{local}}$. |
 | $r _ {\text{const},i,k}$ | `wind_constancy` | 1 | Intra-period wind vector constancy ([acpf_math.md](acpf_math.md) Section 4.3; 1 = steady direction, 0 = complete turning cancellation). |
 | $s _ {\text{asv},i,k}$ | `asv_drift_speed_m_s` | m s⁻¹ | Frame-invariant scalar horizontal ground/drift speed of ASV $i$ between adjacent periods $k - 1$ and $k$ (with per-period maximum `max_asv_drift_speed_m_s`). |

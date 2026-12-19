@@ -505,3 +505,24 @@ class TestNonlinearFrontsCurvedWindsAndQAPropagation:
         assert res.hourly["error_bar"][5] == ErrorBar.CO2_SENSOR_DISCREPANCY.value
         assert res.hourly["error_bar"][10] == ErrorBar.UNSTABLE_WIND_OR_MBLH.value
 
+    def test_single_sensor_upwind_triangle_stays_stable_without_false_discrepancy(self):
+        # 3-ASV triangle with single active CO2 sensor (co2_2 = NaN) throughout
+        vertices = [ACAPULCO_EDDY_VERTICES[0], ACAPULCO_EDDY_VERTICES[2], ACAPULCO_EDDY_VERTICES[4]]
+        n_hours = 20
+        gx = -1.2e-5
+
+        def co2_fn(_h: int, _idx: int, x_m: float, _y_m: float) -> tuple[float, float]:
+            return (420.0 + gx * x_m, float("nan"))
+
+        aligned_asvs, aligned_met = _build_aligned_polygon(
+            vertices, n_hours, u_by_hour=[8.0] * n_hours, v_by_hour=[0.0] * n_hours, co2_fn=co2_fn
+        )
+        res = compute_acpf_from_aligned(
+            aligned_asvs, aligned_met, config=ACPFConfig(flux_method=FluxMethod.WIND_TRAVEL_TIME)
+        )
+        assert set(res.hourly["error_bar"].to_list()) == {ErrorBar.STABLE.value}
+        assert res.hourly["max_co2_sensor_diff_ppm"].is_nan().all()
+        post = res.hourly["net_cdrr_tco2_hr"].to_numpy()
+        valid = np.isfinite(post)
+        assert np.count_nonzero(valid) >= 8
+        assert np.all(post[valid] > 0.0)

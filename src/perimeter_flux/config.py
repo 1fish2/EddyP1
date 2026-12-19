@@ -226,9 +226,7 @@ class ACPFConfig:
             raise TypeError(f"flux_method must be a FluxMethod enum member, got {type(self.flux_method).__name__}.")
 
         if not isinstance(self.max_transit_time, timedelta):
-            raise TypeError(
-                f"max_transit_time must be a timedelta, got {type(self.max_transit_time).__name__}."
-            )
+            raise TypeError(f"max_transit_time must be a timedelta, got {type(self.max_transit_time).__name__}.")
         if self.max_transit_time <= timedelta(0):
             raise ValueError(f"max_transit_time must be > 0, got {self.max_transit_time!r}.")
 
@@ -239,9 +237,7 @@ class ACPFConfig:
                     f"got {type(self.startup_backfill_window).__name__}."
                 )
             if self.startup_backfill_window <= timedelta(0):
-                raise ValueError(
-                    f"startup_backfill_window must be > 0 when set, got {self.startup_backfill_window!r}."
-                )
+                raise ValueError(f"startup_backfill_window must be > 0 when set, got {self.startup_backfill_window!r}.")
 
         _validate_positive_finite("min_hull_area_m2", self.min_hull_area_m2)
         _validate_bounded_finite(

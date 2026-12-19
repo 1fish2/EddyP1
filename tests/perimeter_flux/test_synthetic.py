@@ -30,11 +30,12 @@ EXPECTED_ASV_COLUMNS = {
 
 
 class TestSyntheticRegistryAndSchemas:
-    """Verify all 11 scenarios exist, obey Polars schemas, use Oshen1..N, and are deterministic."""
+    """Verify all 12 scenarios exist, obey Polars schemas, use Oshen1..N, and are deterministic."""
 
     def test_expected_scenario_names_present(self):
         assert set(SCENARIO_NAMES) == {
             "steady_drawdown",
+            "three_asv_single_sensor",
             "two_asv_diamond",
             "async_sailboat_motion",
             "synoptic_front_storage",
@@ -72,6 +73,8 @@ class TestSyntheticRegistryAndSchemas:
         asv_ids = sorted(asv1["asv_id"].unique().to_list())
         if scenario_name == "two_asv_diamond":
             expected_count = 2
+        elif scenario_name == "three_asv_single_sensor":
+            expected_count = 3
         elif scenario_name == "sharp_front_7asv":
             expected_count = 7
         else:
@@ -202,6 +205,7 @@ class TestSyntheticPhysicsAndTargets:
     @pytest.mark.parametrize(
         "scenario_name",
         [
+            "three_asv_single_sensor",
             "unstable_wind_and_mblh",
             "dual_co2_sensor_fault",
             "degraded_geometry_and_outages",
@@ -226,8 +230,54 @@ class TestSyntheticPhysicsAndTargets:
         # Hull geometry preserved at 6 ASVs across all hours
         assert (res.hourly["n_asvs_hull"] == 6).all()
         diffs = res.hourly["max_co2_sensor_diff_ppm"].to_numpy()
-        assert np.any(np.isfinite(diffs) & (diffs > 4.0))  # +6 ppm spike
-        assert np.any(np.isinf(diffs))  # Single-sensor null fallback
+        assert np.any(np.isfinite(diffs) & (diffs > 4.0))  # +6 ppm spike triggers discrepancy
+        assert not np.any(np.isinf(diffs))  # Single-sensor periods use NaN, not inf
+        single_rows = res.aligned_asvs.filter(pl.col("co2_1").is_finite() ^ pl.col("co2_2").is_finite())
+        assert single_rows.height > 0
+        assert single_rows["co2_sensor_diff_ppm"].is_nan().all()
+        assert not single_rows["co2_sensor_flagged"].any()
+
+    def test_three_asv_single_sensor_recovers_exact_ground_truth_and_handles_outage(self):
+        asv_df, met_df, meta = generate_scenario("three_asv_single_sensor")
+        assert meta.expected_cdrr_tco2_hr is not None
+        assert meta.expected_cdrr_tco2_hr > 0.0
+        assert asv_df["co2_2"].is_null().all()
+
+        res_wtt = compute_acpf(asv_df, met_df)
+        assert res_wtt.hourly.height == meta.n_hours
+        assert res_wtt.hourly["max_co2_sensor_diff_ppm"].is_nan().all()
+        assert (res_wtt.hourly["n_co2_flagged_asvs"] == 0).all()
+        assert ErrorBar.CO2_SENSOR_DISCREPANCY.value not in set(res_wtt.hourly["error_bar"].to_list())
+
+        stable_rows = res_wtt.hourly.filter(pl.col("error_bar") == ErrorBar.STABLE.value)
+        assert stable_rows.height > 0
+        assert (stable_rows["n_asvs_total"] == 3).all()
+        assert (stable_rows["n_asvs_hull"] == 3).all()
+        np.testing.assert_allclose(
+            stable_rows["lateral_cdrr_tco2_hr"].to_numpy(),
+            meta.expected_cdrr_tco2_hr,
+            rtol=1e-9,
+        )
+
+        # Direct outage hours drop 3 -> 2 ASVs (4-vertex diamond extrapolation), then recover to 3 ASVs.
+        # WTT also propagates TWO_ASV_EXTRAPOLATED forward while parcels transit the historical outage hull.
+        # Outage gap (10.75 -> 15.75 hr) overlaps open interiors of hours 10..15 (6 periods)
+        outage_rows = res_wtt.hourly.filter(pl.col("n_asvs_total") == 2)
+        assert outage_rows.height == 6
+        assert (outage_rows["n_asvs_hull"] == 4).all()
+        assert (outage_rows["error_bar"] == ErrorBar.TWO_ASV_EXTRAPOLATED.value).all()
+
+        recovered_rows = res_wtt.hourly.filter(pl.col("n_asvs_total") == 3)
+        assert recovered_rows.height == meta.n_hours - 6
+        assert (recovered_rows["n_asvs_hull"] == 3).all()
+        np.testing.assert_allclose(
+            recovered_rows["lateral_cdrr_tco2_hr"].to_numpy(),
+            meta.expected_cdrr_tco2_hr,
+            rtol=1e-9,
+        )
+        # Forward-propagated WTT flag appears on post-outage 3-ASV hours until parcels clear the outage window
+        propagated_rows = recovered_rows.filter(pl.col("error_bar") == ErrorBar.TWO_ASV_EXTRAPOLATED.value)
+        assert propagated_rows.height > 0
 
     def test_sharp_front_7th_interior_asv_improves_storage_cancellation(self):
         asv_df_7, met_df, meta = generate_scenario("sharp_front_7asv")

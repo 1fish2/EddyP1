@@ -218,7 +218,7 @@ A period $[t _ k,\thinspace t _ k + \Delta t)$ is valid for channel $q$ on ASV $
 2. Every consecutive raw sample interval $[t _ m,\thinspace t _ {m+1}]$ having **positive-duration overlap** with the open period interior $(t _ k,\thinspace t _ k + \Delta t)$—that is, satisfying $t _ m < t _ k + \Delta t$ and $t _ {m+1} > t _ k$—satisfies $t _ {m+1} - t _ m \le \Delta t _ {\text{gap,max}}$.
 
 - *Boundary-contact behavior*: Testing overlap against the open interior $(t _ k,\thinspace t _ k + \Delta t)$ rather than half-open $[t _ k,\thinspace t _ k + \Delta t)$ ensures that a long telemetry outage ending right at $t _ {m+1} = t _ k$ does not invalidate period $[t _ k,\thinspace t _ k + \Delta t)$ once valid sampling resumes at $t _ k$.
-- *Channel omission rules*: Position requires both `latitude` and `longitude` finite at the same raw timestamps; wind requires both `u_wind` and `v_wind` finite at the same raw timestamps. If a period fails validity for position, wind, or *both* `co2_1` and `co2_2`, that ASV is omitted from period $k$ rather than fabricating data across an outage. (If only one of `co2_1` or `co2_2` passes, the ASV remains valid and triggers the dual-sensor discrepancy flag in Stage 2.)
+- *Channel omission rules*: Position requires both `latitude` and `longitude` finite at the same raw timestamps; wind requires both `u_wind` and `v_wind` finite at the same raw timestamps. Column `co2_2` (or `co2_1`) is optional at ingest as long as at least one CO₂ column is present. If a period fails validity for position, wind, or *both* `co2_1` and `co2_2`, that ASV is omitted from period $k$ rather than fabricating data across an outage. Single-active-sensor records are typical for Phase 1 ASVs and remain unflagged.
 
 ### 4.3 Intra-Period Sailboat Wind Constancy & Frame-Invariant Drift Speed Diagnostics
 
@@ -256,7 +256,7 @@ The meteorological table (`timestamp`, `mblh_m`, optional `t_air_k`, `p_atm_pa`,
 
 ## 5. Stage 2: Per-Period Convex-Hull Perimeter Flux (`flux.py`)
 
-### 5.1 Dual-Sensor CO₂ Reconciliation
+### 5.1 CO₂ Sensor Reconciliation
 
 For each valid ASV $i$ in period $k$:
 
@@ -271,11 +271,11 @@ $$
 $$
 \delta c _ i = \begin{cases}
 \lvert c _ {i,1} - c _ {i,2} \rvert, & \text{both finite} \\
-+\infty \text{ (flagged as single-sensor)}, & \text{one sensor missing}
+\text{NaN (typical single-sensor record; unflagged)}, & \text{one sensor missing}
 \end{cases}
 $$
 
-An ASV is flagged for sensor discrepancy if one sensor is missing or $\delta c _ i > \delta _ {\text{CO} _ 2,\max}$. Flagged ASVs remain in the hull so geometry is preserved, while elevating the period's `ErrorBar` classification.
+An ASV is flagged for sensor discrepancy if and only if both sensors are finite and $\delta c _ i > \delta _ {\text{CO} _ 2,\max}$. Single-active-sensor records (typical on Phase 1 hulls) remain unflagged with `NaN` discrepancy, and period-level `max_co2_sensor_diff_ppm` takes the maximum over finite dual-sensor discrepancies (returning `NaN` when no ASV in period $k$ has two active sensors). Flagged dual-sensor ASVs remain in the hull so geometry is preserved while elevating the period's `ErrorBar` classification.
 
 ### 5.2 Convex Hull Construction, Canonical Ordering, and Degeneracy Checks
 
@@ -525,7 +525,7 @@ Each period receives a single ordered `ErrorBar` category (`StrEnum` backed by P
 | :---: | :--- | :--- | :--- |
 | 0 | `stable` | $N _ {\text{hull}} \ge 3$, valid geometry, dual CO₂ sensors agree, and wind & MBLH meet all stability thresholds. | Computed |
 | 1 | `unstable_wind_or_mblh` | Any of: $\min _ i r _ {\text{const},i,k} < r _ {\text{const,min}}$; inter-period wind direction shift $\lvert \Delta \theta _ {w,k} \rvert > \Delta \theta _ {w,\max}$; relative wind speed change $\lvert \Delta s _ {\text{poly},k} \rvert / s _ {\text{poly},k} > \eta _ {w,\max}$ (with $\Delta$ denoting backward step difference); or relative MBLH change $\lvert \Delta H _ {\text{MBL},k} \rvert / H _ {\text{MBL},k} > \eta _ {H,\max}$. | Computed |
-| 2 | `co2_sensor_discrepancy` | Any valid ASV has one missing CO₂ sensor or $\delta c _ i > \delta _ {\text{CO} _ 2,\max}$. | Computed |
+| 2 | `co2_sensor_discrepancy` | Any valid dual-sensor ASV has $\delta c _ i > \delta _ {\text{CO} _ 2,\max}$ (single-active-sensor records are typical and unflagged). | Computed |
 | 3 | `two_asv_extrapolated` | $N _ {\text{tot}} = 2$, or $N _ {\text{tot}} \ge 3$ with collinear / degenerate hull (where $A _ {\text{hull}} < A _ {\min}$ or $Q _ {\text{iso}} < Q _ {\text{iso,min}}$), with furthest-pair diamond $A _ {\text{diam}} \ge A _ {\min}$ (Section 5.6). | Computed if $\beta _ w \le \beta _ {w,\max}$ (or calm); `NaN` if $\beta _ w > \beta _ {w,\max}$ |
 | 4 | `insufficient_asvs` | $N _ {\text{tot}} < 2$, co-located / tightly clustered array $(A _ {\text{diam}} < A _ {\min})$, non-finite `EXTERNAL` wind, or missing / non-positive MBLH. | `NaN` |
 

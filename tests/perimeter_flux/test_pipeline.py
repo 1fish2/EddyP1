@@ -572,10 +572,14 @@ class TestCompareFluxMethods:
             }
         ).with_columns(pl.col("timestamp").cast(pl.Datetime("us", "UTC")))
 
-        area_m2 = float(
-            compute_acpf(asv_df, met_df, config=ACPFConfig(flux_method=FluxMethod.COLUMN_STORAGE))
-            .hourly["hull_area_km2"][0]
-        ) * 1e6
+        area_m2 = (
+            float(
+                compute_acpf(asv_df, met_df, config=ACPFConfig(flux_method=FluxMethod.COLUMN_STORAGE)).hourly[
+                    "hull_area_km2"
+                ][0]
+            )
+            * 1e6
+        )
         expected_cdrr = (
             KG_PER_S_TO_T_PER_HR
             * co2_mass_per_ppm_kg_m3(DEFAULT_T_AIR_K, DEFAULT_P_ATM_PA)
@@ -612,3 +616,51 @@ class TestCompareFluxMethods:
         assert int(wtt_full["n_valid_hours"][0]) == n_hours
         assert int(wtt_full["n_backfilled_hours"][0]) > 0
         assert abs(float(wtt_full["rmse_tco2_hr"][0])) < 1e-6
+
+    def test_three_asv_single_sensor_pipeline_with_omitted_co2_2(self):
+        base = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
+        tri_vertices = [ACAPULCO_EDDY_VERTICES[0], ACAPULCO_EDDY_VERTICES[2], ACAPULCO_EDDY_VERTICES[4]]
+        lats = [p[0] for p in tri_vertices]
+        lons = [p[1] for p in tri_vertices]
+        xy_m, _, _ = project_latlon_to_local_en(lats, lons)
+
+        u_w, v_w = 8.5, 0.0
+        gx = -1.2e-5
+        mblh = 950.0
+        n_hours = 18
+
+        asv_rows: list[dict[str, object]] = []
+        for idx, (lat, lon) in enumerate(tri_vertices):
+            c = 419.0 + gx * float(xy_m[idx, 0])
+            for m in range(0, n_hours * 60 + 1, 15):
+                asv_rows.append(
+                    {
+                        "asv_id": f"Oshen{idx + 1}",
+                        "timestamp": base + timedelta(minutes=m),
+                        "latitude": lat,
+                        "longitude": lon,
+                        "co2_1": c,
+                        "u_wind": u_w,
+                        "v_wind": v_w,
+                    }
+                )
+
+        asv_df = pl.DataFrame(asv_rows).with_columns(pl.col("timestamp").cast(pl.Datetime("us", "UTC")))
+        met_df = pl.DataFrame(
+            {
+                "timestamp": [base + timedelta(hours=h) for h in range(n_hours)],
+                "mblh_m": [mblh] * n_hours,
+            }
+        ).with_columns(pl.col("timestamp").cast(pl.Datetime("us", "UTC")))
+
+        comp = compare_flux_methods(asv_df, met_df)
+        assert set(comp.wtt_strict.hourly["error_bar"].to_list()) == {ErrorBar.STABLE.value}
+        assert set(comp.column_storage.hourly["error_bar"].to_list()) == {ErrorBar.STABLE.value}
+        assert comp.wtt_strict.hourly["max_co2_sensor_diff_ppm"].is_nan().all()
+        assert (comp.wtt_strict.hourly["n_asvs_total"] == 3).all()
+        assert (comp.wtt_strict.hourly["n_asvs_hull"] == 3).all()
+        wtt_net = comp.wtt_strict.hourly["net_cdrr_tco2_hr"].to_numpy()
+        valid_wtt = np.isfinite(wtt_net)
+        stor_net = comp.column_storage.hourly["net_cdrr_tco2_hr"].to_numpy()
+        assert np.any(valid_wtt)
+        np.testing.assert_allclose(wtt_net[valid_wtt], stor_net[valid_wtt], rtol=1e-9)

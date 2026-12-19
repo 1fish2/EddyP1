@@ -36,6 +36,7 @@ lazy from perimeter_flux.pipeline import compare_flux_methods
 
 SCENARIO_NAMES: tuple[str, ...] = (
     "steady_drawdown",
+    "three_asv_single_sensor",
     "two_asv_diamond",
     "async_sailboat_motion",
     "synoptic_front_storage",
@@ -197,6 +198,68 @@ def _scenario_steady_drawdown(
         description="Steady uniform wind, constant MBLH, and linear spatial CO2 drawdown gradient.",
         expected_cdrr_tco2_hr=expected_cdrr,
         expected_error_bars=(ErrorBar.STABLE,),
+        start_time=start_time,
+        n_hours=n_hours,
+        seed=seed,
+    )
+    return _build_asv_df(rows), met_df, meta
+
+
+def _scenario_three_asv_single_sensor(
+    start_time: datetime,
+    seed: int,
+    vertices: Sequence[tuple[float, float]],
+) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
+    """Phase 1 3-ASV triangle with a single CO2 sensor per ASV and a temporary 1-ASV outage."""
+    n_hours = 24
+    n_v = len(vertices)
+    tri_vertices = (vertices[0], vertices[n_v // 3], vertices[(2 * n_v) // 3])
+    xy_m, _, _ = _prepare_frame(tri_vertices)
+
+    # Align wind with the Oshen1 -> Oshen3 chord so the 2-ASV outage period stays wind-aligned
+    dx = float(xy_m[2, 0] - xy_m[0, 0])
+    dy = float(xy_m[2, 1] - xy_m[0, 1])
+    d13 = math.hypot(dx, dy)
+    tx, ty = dx / d13, dy / d13
+
+    speed = 7.0
+    u_wind, v_wind = speed * tx, speed * ty
+    gx, gy = -1.2e-5 * tx, -1.2e-5 * ty
+    mblh = 950.0
+    expected_cdrr = _analytical_linear_cdrr(xy_m, u_wind, v_wind, gx, gy, mblh)
+
+    times_sec = _regular_times_sec(n_hours, step_minutes=15.0)
+    rows: list[dict[str, object]] = []
+    for idx, (lat, lon) in enumerate(tri_vertices):
+        c = 418.0 + gx * float(xy_m[idx, 0]) + gy * float(xy_m[idx, 1])
+        asv_id = f"Oshen{idx + 1}"
+        for t_s in times_sec:
+            hr = float(t_s) / 3600.0
+            # Brief Oshen2 telemetry outage (5 hr gap > 3 hr max_interp_gap) drops 3 -> 2 -> 3 ASVs
+            if asv_id == "Oshen2" and 11.0 <= hr <= 15.5:
+                continue
+            rows.append(
+                {
+                    "asv_id": asv_id,
+                    "timestamp": start_time + timedelta(seconds=float(t_s)),
+                    "latitude": float(lat),
+                    "longitude": float(lon),
+                    "co2_1": c,
+                    "co2_2": None,
+                    "u_wind": u_wind,
+                    "v_wind": v_wind,
+                }
+            )
+
+    met_df = _hourly_met(start_time, [mblh] * n_hours)
+    meta = ScenarioMetadata(
+        name="three_asv_single_sensor",
+        description=(
+            "Phase 1 3-ASV triangle (Oshen1-Oshen3) with 1 CO2 sensor per ASV (co2_2 null) "
+            "and a temporary Oshen2 outage demonstrating 3->2->3 ASV diamond fallback."
+        ),
+        expected_cdrr_tco2_hr=expected_cdrr,
+        expected_error_bars=(ErrorBar.STABLE, ErrorBar.TWO_ASV_EXTRAPOLATED),
         start_time=start_time,
         n_hours=n_hours,
         seed=seed,
@@ -759,6 +822,7 @@ def _scenario_multiday_ship_interior(
 
 _SCENARIO_BUILDERS = {
     "steady_drawdown": _scenario_steady_drawdown,
+    "three_asv_single_sensor": _scenario_three_asv_single_sensor,
     "two_asv_diamond": _scenario_two_asv_diamond,
     "async_sailboat_motion": _scenario_async_sailboat_motion,
     "synoptic_front_storage": _scenario_synoptic_front_storage,
@@ -796,9 +860,13 @@ def print_benchmark_metrics():
     with pl.Config(tbl_cols=-1, tbl_width_chars=-1):
         scenario_names = ("multiday_ship_upwind", "multiday_ship_interior")
 
-        with pl.Config(set_thousands_separator=',', set_tbl_cell_numeric_alignment="RIGHT",
-                       set_tbl_hide_column_data_types=True, set_tbl_hide_dataframe_shape=True,
-                       set_tbl_width_chars=shutil.get_terminal_size().columns):
+        with pl.Config(
+            set_thousands_separator=",",
+            set_tbl_cell_numeric_alignment="RIGHT",
+            set_tbl_hide_column_data_types=True,
+            set_tbl_hide_dataframe_shape=True,
+            set_tbl_width_chars=shutil.get_terminal_size().columns,
+        ):
             for name in scenario_names:
                 asv, met, meta = generate_scenario(name, seed=42)
                 comp = compare_flux_methods(asv, met, ground_truth_df=meta.ground_truth_hourly)

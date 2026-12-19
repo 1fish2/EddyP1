@@ -237,6 +237,19 @@ class TestSummaryTablesAndNotebookIntegrity:
         assert int(oshen3["n_single_sensor_periods"][0]) > 0
         assert float(oshen3["max_finite_diff_ppm"][0]) > 5.0
 
+    def test_single_sensor_fleet_charts_and_reliability_table_render_cleanly(self):
+        asv_df, met_df, _ = generate_scenario("three_asv_single_sensor")
+        res = compute_acpf(asv_df, met_df)
+
+        table = build_sensor_reliability_table(res.aligned_asvs)
+        assert table.height == 3
+        assert (table["n_flagged_periods"] == 0).all()
+        assert (table["n_single_sensor_periods"] == table["n_periods"]).all()
+        assert table["max_finite_diff_ppm"].is_null().all() or table["max_finite_diff_ppm"].is_nan().all()
+
+        _assert_valid_vegalite_json(build_co2_sensor_comparison_chart(res.aligned_asvs))
+        _assert_valid_vegalite_json(build_hourly_cdrr_chart(res.hourly))
+
         kpis = compute_kpis(res.hourly, expected_cdrr_tco2_hr=None)
         assert kpis["n_periods"] == res.hourly.height
         assert kpis["n_stable"] is not None
