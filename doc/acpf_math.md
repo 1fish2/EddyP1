@@ -540,6 +540,20 @@ $$
   2. **Denominator asymmetry**: Relative changes divide by the current period's $s _ {\text{poly},k}$ and $H _ {\text{MBL},k}$, making sharp decelerations or MBL shoaling trigger slightly earlier than accelerations or MBL deepening of identical absolute size.
   3. **ASV wind reference & calm-wind guard**: Inter-period wind stability currently evaluates polygon-mean ASV wind $\bar{\mathbf{w}} _ k$ in all `WindMode` settings using numerical guard $\epsilon _ w = 10^{-9}$ m s⁻¹ rather than a physical minimum advective wind-speed cutoff (Section 7.1).
 
+### 6.6 3-ASV Carousel Bias-Drift Benchmark (`synthetic.py`)
+
+To quantify uncalibrated single-sensor bias and temporal drift across stationary and rotating equilateral 3-ASV triangles (`Oshen1`–`Oshen3`, `co2_2 = None`), `generate_carousel_case` and `run_carousel_bias_benchmark` form a `2 × 2 × 3` factorial matrix over environment (`e1_steady`, `e2_var_wind`), sensor calibration (`b1_clean`, `b2_bias_drift`), and positioning (`p1_static`, `p2_step120`, `p3_cont360`) sampled hourly over $T = 3\thinspace \tau _ {\text{hold}} + 2\thinspace \tau _ {\text{trans}}$ (default 264 hr = 11 days).
+
+Vertices sit at ring radius $R _ {\text{ring}}$ (triangle area $A _ {\text{tri}} = \frac{3\sqrt{3}}{4} R _ {\text{ring}}^2$) and CCW azimuth $\vartheta _ i(t) = i \cdot 120^\circ + \alpha _ {\text{rot}}(t)$. With constant column factor $C _ {\text{col}} = \gamma _ {\text{unit}}\thinspace \kappa _ {\text{CO} _ 2}\thinspace H _ {\text{eff}}$, exponentially decaying uptake $\Phi _ {\text{true}}(t) = \Phi _ 0 e^{-t / \tau _ {\text{decay}}}$ (where $\Phi _ 0 = C _ {\text{col}} A _ {\text{tri}} U _ 0 \lvert g _ {c,0} \rvert$, $\tau _ {\text{decay}} = 10$ d), and instantaneous plane-linear gradient $\mathbf{g} _ c(t) = -(\Phi _ {\text{true}}(t) / (C _ {\text{col}} A _ {\text{tri}} s^2))\thinspace \mathbf{w}(t)$, every wind heading and triangle orientation yields exact instantaneous flux $\Phi _ {\text{true}}(t)$. Single-sensor readings add $b _ i(t) = b _ {0,i} + \dot{b} _ i (t / 86400)$ in `b2_bias_drift`.
+
+Under strict WTT (`FluxMethod.WIND_TRAVEL_TIME`, `startup_backfill_window=None`), two exact transit-lag terms arise:
+
+$$
+\Delta _ {\text{lag,decay},k} = \Phi _ {\text{true},k}\left(\exp\negthinspace\left(\frac{2\thinspace \bar{\tau} _ {\text{flux},k}}{3\thinspace \tau _ {\text{decay}}}\right) - 1\right), \qquad \Delta _ {\text{lag,drift}} = -C _ {\text{col}}\thinspace A _ {\text{tri}}\thinspace \bar{\dot{b}} _ s
+$$
+
+The decay lag reflects the triangle's area-weighted upwind entry offset $\frac{2}{3}\bar{\tau} _ {\text{flux}}$ across all azimuths, while common-mode static bias $\bar{b} _ 0$ cancels identically and common-mode linear drift $\bar{\dot{b}} _ s = \bar{\dot{b}} / 86400$ injects $-\bar{\dot{b}} _ s \tau _ q$ per streamtube (closing to $A _ {\text{tri}}$ under flux-weighted integration).
+
 ---
 
 ## 7. Known Simplifications & Deferred Post-Collection Effects

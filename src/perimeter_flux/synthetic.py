@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 lazy import shutil
 
@@ -23,7 +23,9 @@ from perimeter_flux.config import (
     DEFAULT_P_ATM_PA,
     DEFAULT_T_AIR_K,
     KG_PER_S_TO_T_PER_HR,
+    ACPFConfig,
     ErrorBar,
+    FluxMethod,
 )
 from perimeter_flux.flux import co2_mass_per_ppm_kg_m3, effective_mblh_m
 from perimeter_flux.geodesy import (
@@ -32,7 +34,7 @@ from perimeter_flux.geodesy import (
 )
 from perimeter_flux.sample_data import ACAPULCO_EDDY_VERTICES
 from perimeter_flux.simulator import simulate_multiday_eddy_benchmark
-lazy from perimeter_flux.pipeline import compare_flux_methods
+lazy from perimeter_flux.pipeline import compare_flux_methods, compute_acpf
 
 SCENARIO_NAMES: tuple[str, ...] = (
     "steady_drawdown",
@@ -852,24 +854,568 @@ def generate_scenario(
     return builder(t0, seed, vertices)
 
 
-def print_benchmark_metrics():
+def benchmark_table_config() -> pl.Config:
+    """Return a reusable Polars table formatting context for CLI benchmark tables."""
+    return pl.Config(
+        apply_on_context_enter=True,
+        tbl_cols=-1,
+        tbl_rows=-1,
+        thousands_separator=",",
+        tbl_cell_numeric_alignment="RIGHT",
+        tbl_hide_column_data_types=True,
+        tbl_hide_dataframe_shape=True,
+        tbl_width_chars=shutil.get_terminal_size(fallback=(200, 24)).columns,
+        float_precision=2,
+    )
+
+
+def print_benchmark_metrics() -> None:
     """pyproject.toml script [project.scripts]: `uv run acpf-benchmark`.
     Print CDR and hourly error metrics for wind_travel_time, column_storage, and
     lateral_only methods over post_warmup and full_duration scopes.
     """
-    with pl.Config(tbl_cols=-1, tbl_width_chars=-1):
-        scenario_names = ("multiday_ship_upwind", "multiday_ship_interior")
+    scenario_names = ("multiday_ship_upwind", "multiday_ship_interior")
+    with benchmark_table_config():
+        for name in scenario_names:
+            asv, met, meta = generate_scenario(name, seed=42)
+            comp = compare_flux_methods(asv, met, ground_truth_df=meta.ground_truth_hourly)
+            print(f"=== {name} ===")
+            print(meta.description)
+            print(comp.metrics_df)
 
-        with pl.Config(
-            set_thousands_separator=",",
-            set_tbl_cell_numeric_alignment="RIGHT",
-            set_tbl_hide_column_data_types=True,
-            set_tbl_hide_dataframe_shape=True,
-            set_tbl_width_chars=shutil.get_terminal_size().columns,
-        ):
-            for name in scenario_names:
-                asv, met, meta = generate_scenario(name, seed=42)
-                comp = compare_flux_methods(asv, met, ground_truth_df=meta.ground_truth_hourly)
-                print(f"=== {name} ===")
-                print(meta.description)
-                print(comp.metrics_df)
+
+# ---------------------------------------------------------------------------
+# 3-ASV Carousel Synthetic Bias-Drift Benchmark (2 x 2 x 3 factorial)
+# ---------------------------------------------------------------------------
+
+CAROUSEL_ENV_MODES: tuple[str, ...] = ("e1_steady", "e2_var_wind")
+CAROUSEL_BIAS_MODES: tuple[str, ...] = ("b1_clean", "b2_bias_drift")
+CAROUSEL_POS_MODES: tuple[str, ...] = ("p1_static", "p2_step120", "p3_cont360")
+
+_CAROUSEL_MBLH_M = 950.0
+_CAROUSEL_U0_M_S = 7.0
+_CAROUSEL_G_C0_PPM_M = -1.0e-5
+_CAROUSEL_BASE_CO2_PPM = 418.0
+
+
+@dataclass(frozen=True, slots=True)
+class SensorBiasDrift:
+    """Per-ASV static CO2 calibration bias (ppm) and linear temporal drift (ppm day^-1)."""
+
+    static_bias_ppm: float
+    linear_drift_ppm_day: float
+
+
+DEFAULT_CAROUSEL_SENSOR_DRIFT: tuple[SensorBiasDrift, SensorBiasDrift, SensorBiasDrift] = (
+    SensorBiasDrift(0.25, 0.024),
+    SensorBiasDrift(-0.15, -0.006),
+    SensorBiasDrift(-0.05, 0.018),
+)
+
+_CAROUSEL_GT_SCHEMA = pl.Schema(
+    {
+        "period_start": pl.Datetime("us", "UTC"),
+        "expected_cdrr_tco2_hr": pl.Float64,
+    }
+)
+
+_CAROUSEL_BENCHMARK_SCHEMA = pl.Schema(
+    {
+        "env": pl.String,
+        "bias": pl.String,
+        "pos": pl.String,
+        "total_cdr_tco2": pl.Float64,
+        "cdr_err_pct": pl.Float64,
+        "rmse_tco2_hr": pl.Float64,
+        "mean_bias_tco2_hr": pl.Float64,
+        "err_vs_p1_ratio": pl.Float64,
+        "err_drift_slope_tco2_hr_day": pl.Float64,
+        "wtt_lag_visible": pl.String,
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _CarouselBenchmarkSummary:
+    """Full result bundle used by run_carousel_bias_benchmark and print_bias_benchmark_metrics."""
+
+    metrics_df: pl.DataFrame
+    p2_holds_only_err_pct: dict[tuple[str, str], float]
+    ring_radius_km: float
+    tri_area_km2: float
+    phi_start_tco2_hr: float
+    phi_end_tco2_hr: float
+    gt_total_tco2: float
+    hold_hours: int
+    transit_hours: int
+    decay_tau_days: float
+    sensor_drifts: tuple[SensorBiasDrift, SensorBiasDrift, SensorBiasDrift]
+    ref_decay_lag_tco2_hr: float
+    ref_drift_lag_tco2_hr: float
+
+
+def _carousel_geometry(
+    vertices: Sequence[tuple[float, float]],
+) -> tuple[float, float, float, float]:
+    """Return (ring_radius_m, tri_area_m2, origin_lat_deg, origin_lon_deg) for equilateral ring."""
+    if len(vertices) < 3:
+        raise ValueError(f"Expected at least 3 vertices to define the eddy ring, got {len(vertices)}.")
+    xy_base, origin_lat_deg, origin_lon_deg = _prepare_frame(vertices)
+    ring_radius_m = float(np.mean(np.linalg.norm(xy_base, axis=1)))
+    if not math.isfinite(ring_radius_m) or ring_radius_m <= 0.0:
+        raise ValueError(f"Computed ring_radius_m must be finite and positive, got {ring_radius_m}.")
+    tri_area_m2 = (3.0 * math.sqrt(3.0) / 4.0) * ring_radius_m * ring_radius_m
+    return ring_radius_m, tri_area_m2, origin_lat_deg, origin_lon_deg
+
+
+def _carousel_column_factor() -> float:
+    """Return C_col = gamma_unit * kappa_CO2 * H_eff in (tCO2 hr^-1) / (ppm m^2 s^-1)."""
+    return (
+        KG_PER_S_TO_T_PER_HR
+        * co2_mass_per_ppm_kg_m3(DEFAULT_T_AIR_K, DEFAULT_P_ATM_PA)
+        * effective_mblh_m(_CAROUSEL_MBLH_M, DEFAULT_T_AIR_K)
+    )
+
+
+def _carousel_rotation_deg(
+    t_hr: float,
+    pos_mode: str,
+    *,
+    hold_hours: int,
+    transit_hours: int,
+) -> float:
+    """Return CCW triangle rotation alpha_rot(t_hr) in degrees."""
+    total_hours = 3 * hold_hours + 2 * transit_hours
+    if pos_mode == "p1_static":
+        return 0.0
+    if pos_mode == "p2_step120":
+        t1 = float(hold_hours)
+        t2 = float(hold_hours + transit_hours)
+        t3 = float(2 * hold_hours + transit_hours)
+        t4 = float(2 * hold_hours + 2 * transit_hours)
+        if t_hr <= t1:
+            return 0.0
+        if t_hr < t2:
+            return 120.0 * (t_hr - t1) / float(transit_hours)
+        if t_hr <= t3:
+            return 120.0
+        if t_hr < t4:
+            return 120.0 + 120.0 * (t_hr - t3) / float(transit_hours)
+        return 240.0
+    if pos_mode == "p3_cont360":
+        return 360.0 * (t_hr / float(total_hours))
+    valid = ", ".join(CAROUSEL_POS_MODES)
+    raise ValueError(f"Unknown pos_mode {pos_mode!r}; expected one of: {valid}.")
+
+
+def _carousel_wind_uv(
+    t_hr: float,
+    env_mode: str,
+    *,
+    init_heading_deg: float = 10.0,
+) -> tuple[float, float]:
+    """Return horizontal wind (u_wind, v_wind) in m s^-1 at elapsed hour t_hr."""
+    if env_mode == "e1_steady":
+        speed = _CAROUSEL_U0_M_S
+        heading_deg = init_heading_deg
+    elif env_mode == "e2_var_wind":
+        speed = (
+            _CAROUSEL_U0_M_S + 1.5 * math.sin(2.0 * math.pi * t_hr / 53.0) + 0.6 * math.cos(2.0 * math.pi * t_hr / 83.0)
+        )
+        heading_deg = (
+            init_heading_deg
+            + 35.0 * math.sin(2.0 * math.pi * t_hr / 71.0)
+            + 15.0 * math.sin(2.0 * math.pi * t_hr / 43.0 + 0.6)
+        )
+    else:
+        valid = ", ".join(CAROUSEL_ENV_MODES)
+        raise ValueError(f"Unknown env_mode {env_mode!r}; expected one of: {valid}.")
+    rad = math.radians(heading_deg)
+    return speed * math.cos(rad), speed * math.sin(rad)
+
+
+def _is_stepped_hold_hour(hour_idx: int, *, hold_hours: int, transit_hours: int) -> bool:
+    """Return True iff hourly period [hour_idx, hour_idx + 1) lies fully inside a p2 hold."""
+    h1_end = hold_hours
+    h2_start = hold_hours + transit_hours
+    h2_end = 2 * hold_hours + transit_hours
+    h3_start = 2 * hold_hours + 2 * transit_hours
+    h3_end = 3 * hold_hours + 2 * transit_hours
+    return (0 <= hour_idx < h1_end) or (h2_start <= hour_idx < h2_end) or (h3_start <= hour_idx < h3_end)
+
+
+def _ols_slope_per_day(t_days: NDArray[np.float64], values: NDArray[np.float64]) -> float:
+    """Return OLS linear slope (value units per day) over finite pairs, or NaN if underdetermined."""
+    valid = np.isfinite(t_days) & np.isfinite(values)
+    if np.count_nonzero(valid) < 2:
+        return float("nan")
+    x = t_days[valid]
+    y = values[valid]
+    xc = x - float(np.mean(x))
+    denom = float(np.dot(xc, xc))
+    if denom <= 0.0:
+        return float("nan")
+    return float(np.dot(xc, y - float(np.mean(y))) / denom)
+
+
+def _classify_transit_lag_visibility(
+    obs_series: NDArray[np.float64],
+    expected_lag_series: NDArray[np.float64],
+) -> str:
+    """Classify whether an analytical WTT transit-lag signature is visible against non-lag noise."""
+    valid = np.isfinite(obs_series) & np.isfinite(expected_lag_series)
+    if not np.any(valid):
+        return "no (masked)"
+    obs = obs_series[valid]
+    exp_lag = expected_lag_series[valid]
+    mean_obs = float(np.mean(obs))
+    mean_lag = float(np.mean(exp_lag))
+    abs_lag = abs(mean_lag)
+    if abs_lag <= 1e-12 or (mean_obs * mean_lag) <= 0.0:
+        return "no (masked)"
+    abs_diff = abs(mean_obs - mean_lag)
+    rmse_non_lag = float(np.sqrt(np.mean((obs - exp_lag) ** 2)))
+    if abs_diff <= 0.35 * abs_lag:
+        return "yes (hr+mean)" if abs_lag >= rmse_non_lag else "yes (mean)"
+    if abs_diff <= 1.0 * abs_lag:
+        return "partial"
+    return "no (masked)"
+
+
+def generate_carousel_case(
+    env_mode: str,
+    bias_mode: str,
+    pos_mode: str,
+    *,
+    vertices: Sequence[tuple[float, float]] = ACAPULCO_EDDY_VERTICES,
+    start_time: datetime | None = None,
+    hold_hours: int = 72,
+    transit_hours: int = 24,
+    decay_tau_days: float = 10.0,
+    init_wind_heading_deg: float = 10.0,
+    sensor_drifts: tuple[SensorBiasDrift, SensorBiasDrift, SensorBiasDrift] = DEFAULT_CAROUSEL_SENSOR_DRIFT,
+) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
+    """Generate hourly single-sensor telemetry for one cell of the 3-ASV 2x2x3 carousel benchmark."""
+    if env_mode not in CAROUSEL_ENV_MODES:
+        valid = ", ".join(CAROUSEL_ENV_MODES)
+        raise ValueError(f"Unknown env_mode {env_mode!r}; expected one of: {valid}.")
+    if bias_mode not in CAROUSEL_BIAS_MODES:
+        valid = ", ".join(CAROUSEL_BIAS_MODES)
+        raise ValueError(f"Unknown bias_mode {bias_mode!r}; expected one of: {valid}.")
+    if pos_mode not in CAROUSEL_POS_MODES:
+        valid = ", ".join(CAROUSEL_POS_MODES)
+        raise ValueError(f"Unknown pos_mode {pos_mode!r}; expected one of: {valid}.")
+    if hold_hours <= 0:
+        raise ValueError(f"hold_hours must be positive, got {hold_hours}.")
+    if transit_hours <= 0:
+        raise ValueError(f"transit_hours must be positive, got {transit_hours}.")
+    if decay_tau_days <= 0.0 or not math.isfinite(decay_tau_days):
+        raise ValueError(f"decay_tau_days must be finite and positive, got {decay_tau_days}.")
+    if len(sensor_drifts) != 3:
+        raise ValueError(f"sensor_drifts must have length 3, got {len(sensor_drifts)}.")
+
+    t0 = _DEFAULT_START if start_time is None else start_time.astimezone(UTC)
+    ring_radius_m, tri_area_m2, origin_lat_deg, origin_lon_deg = _carousel_geometry(vertices)
+    c_col = _carousel_column_factor()
+    phi_0 = c_col * tri_area_m2 * _CAROUSEL_U0_M_S * abs(_CAROUSEL_G_C0_PPM_M)
+    tau_decay_sec = decay_tau_days * 86_400.0
+
+    n_hours = 3 * hold_hours + 2 * transit_hours
+    hours = np.arange(n_hours + 1, dtype=np.float64)
+    times_sec = hours * 3600.0
+    timestamps = [t0 + timedelta(hours=h) for h in range(n_hours + 1)]
+
+    alpha_deg = np.array(
+        [_carousel_rotation_deg(float(h), pos_mode, hold_hours=hold_hours, transit_hours=transit_hours) for h in hours],
+        dtype=np.float64,
+    )
+    uv_arr = np.array(
+        [_carousel_wind_uv(float(h), env_mode, init_heading_deg=init_wind_heading_deg) for h in hours],
+        dtype=np.float64,
+    )
+    u_wind = uv_arr[:, 0]
+    v_wind = uv_arr[:, 1]
+    speed = np.hypot(u_wind, v_wind)
+    phi_true = phi_0 * np.exp(-times_sec / tau_decay_sec)
+    grad_scale = -phi_true / (c_col * tri_area_m2 * speed * speed)
+    gx = grad_scale * u_wind
+    gy = grad_scale * v_wind
+
+    apply_bias = bias_mode == "b2_bias_drift"
+    parts: list[pl.DataFrame] = []
+    for idx in range(3):
+        asv_id = f"Oshen{idx + 1}"
+        theta_rad = np.radians(idx * 120.0 + alpha_deg)
+        x_m = ring_radius_m * np.cos(theta_rad)
+        y_m = ring_radius_m * np.sin(theta_rad)
+        lats, lons = local_en_to_latlon(np.column_stack((x_m, y_m)), origin_lat_deg, origin_lon_deg)
+        c_true = _CAROUSEL_BASE_CO2_PPM + gx * x_m + gy * y_m
+        if apply_bias:
+            drift = sensor_drifts[idx]
+            bias_ppm = drift.static_bias_ppm + drift.linear_drift_ppm_day * (times_sec / 86_400.0)
+            c1 = c_true + bias_ppm
+        else:
+            c1 = c_true
+
+        parts.append(
+            pl.DataFrame(
+                {
+                    "asv_id": [asv_id] * (n_hours + 1),
+                    "timestamp": timestamps,
+                    "latitude": lats,
+                    "longitude": lons,
+                    "co2_1": c1,
+                    "co2_2": [None] * (n_hours + 1),
+                    "u_wind": u_wind,
+                    "v_wind": v_wind,
+                },
+                schema=_ASV_SCHEMA,
+            )
+        )
+
+    asv_df = pl.concat(parts).sort(["timestamp", "asv_id"])
+    met_df = _hourly_met(t0, [_CAROUSEL_MBLH_M] * n_hours)
+
+    t_h = np.arange(n_hours, dtype=np.float64) * 3600.0
+    gt_vals = (
+        phi_0 * (tau_decay_sec / 3600.0) * (np.exp(-t_h / tau_decay_sec) - np.exp(-(t_h + 3600.0) / tau_decay_sec))
+    )
+    gt_df = pl.DataFrame(
+        {
+            "period_start": [t0 + timedelta(hours=h) for h in range(n_hours)],
+            "expected_cdrr_tco2_hr": gt_vals,
+        },
+        schema=_CAROUSEL_GT_SCHEMA,
+    )
+
+    meta = ScenarioMetadata(
+        name=f"carousel_{env_mode}_{bias_mode}_{pos_mode}",
+        description=(
+            f"3-ASV carousel benchmark ({env_mode}, {bias_mode}, {pos_mode}) with decaying "
+            f"biological uptake (tau={decay_tau_days:g} d) and single CO2 sensor per ASV."
+        ),
+        expected_cdrr_tco2_hr=None,
+        expected_error_bars=(ErrorBar.STABLE,),
+        start_time=t0,
+        n_hours=n_hours,
+        seed=0,
+        ground_truth_hourly=gt_df,
+    )
+    return asv_df, met_df, meta
+
+
+def _run_carousel_bias_benchmark_details(
+    *,
+    vertices: Sequence[tuple[float, float]] = ACAPULCO_EDDY_VERTICES,
+    hold_hours: int = 72,
+    transit_hours: int = 24,
+    decay_tau_days: float = 10.0,
+    init_wind_heading_deg: float = 10.0,
+    sensor_drifts: tuple[SensorBiasDrift, SensorBiasDrift, SensorBiasDrift] = DEFAULT_CAROUSEL_SENSOR_DRIFT,
+    config: ACPFConfig | None = None,
+) -> _CarouselBenchmarkSummary:
+    base_cfg = ACPFConfig() if config is None else config
+    wtt_cfg = replace(base_cfg, flux_method=FluxMethod.WIND_TRAVEL_TIME, startup_backfill_window=None)
+
+    ring_radius_m, tri_area_m2, _, _ = _carousel_geometry(vertices)
+    c_col = _carousel_column_factor()
+    phi_0 = c_col * tri_area_m2 * _CAROUSEL_U0_M_S * abs(_CAROUSEL_G_C0_PPM_M)
+    n_hours = 3 * hold_hours + 2 * transit_hours
+    tau_decay_hr = decay_tau_days * 24.0
+    mean_drift_ppm_day = sum(d.linear_drift_ppm_day for d in sensor_drifts) / 3.0
+    delta_lag_drift = -c_col * tri_area_m2 * (mean_drift_ppm_day / 86_400.0)
+
+    hold_mask = np.array(
+        [_is_stepped_hold_hour(h, hold_hours=hold_hours, transit_hours=transit_hours) for h in range(n_hours)],
+        dtype=bool,
+    )
+    t_days = (np.arange(n_hours, dtype=np.float64) + 0.5) / 24.0
+
+    est_by_key: dict[tuple[str, str, str], NDArray[np.float64]] = {}
+    tau_by_key: dict[tuple[str, str, str], NDArray[np.float64]] = {}
+    gt_ref: NDArray[np.float64] | None = None
+
+    for env_mode in CAROUSEL_ENV_MODES:
+        for bias_mode in CAROUSEL_BIAS_MODES:
+            for pos_mode in CAROUSEL_POS_MODES:
+                asv_df, met_df, meta = generate_carousel_case(
+                    env_mode,
+                    bias_mode,
+                    pos_mode,
+                    vertices=vertices,
+                    hold_hours=hold_hours,
+                    transit_hours=transit_hours,
+                    decay_tau_days=decay_tau_days,
+                    init_wind_heading_deg=init_wind_heading_deg,
+                    sensor_drifts=sensor_drifts,
+                )
+                res = compute_acpf(asv_df, met_df, config=wtt_cfg)
+                key = (env_mode, bias_mode, pos_mode)
+                est_by_key[key] = res.hourly["net_cdrr_tco2_hr"].to_numpy()
+                tau_by_key[key] = res.hourly["mean_transit_hours"].to_numpy()
+                if gt_ref is None and meta.ground_truth_hourly is not None:
+                    gt_ref = meta.ground_truth_hourly["expected_cdrr_tco2_hr"].to_numpy()
+
+    assert gt_ref is not None
+    gt_total_tco2 = float(np.sum(gt_ref))
+    phi_end = phi_0 * math.exp(-float(n_hours) / tau_decay_hr)
+
+    # First pass: compute per-row errors and store p1 baseline CDR error per (env, bias)
+    raw_rows: list[tuple[str, str, str, float, float, float, float, float, float, str]] = []
+    p1_abs_err: dict[tuple[str, str], float] = {}
+    p2_holds_only_err_pct: dict[tuple[str, str], float] = {}
+    decay_lag_means: list[float] = []
+
+    for env_mode in CAROUSEL_ENV_MODES:
+        for bias_mode in CAROUSEL_BIAS_MODES:
+            for pos_mode in CAROUSEL_POS_MODES:
+                key = (env_mode, bias_mode, pos_mode)
+                est = est_by_key[key]
+                tau_hr = tau_by_key[key]
+                valid = np.isfinite(est) & np.isfinite(gt_ref)
+                diffs = est[valid] - gt_ref[valid]
+                total_cdr = float(np.sum(est[valid]))
+                total_gt_valid = float(np.sum(gt_ref[valid]))
+                cdr_err = total_cdr - total_gt_valid
+                cdr_err_pct = 100.0 * cdr_err / total_gt_valid if abs(total_gt_valid) > 1e-12 else float("nan")
+                rmse = float(np.sqrt(np.mean(diffs * diffs))) if diffs.size > 0 else float("nan")
+                mean_bias = float(np.mean(diffs)) if diffs.size > 0 else float("nan")
+                slope = _ols_slope_per_day(t_days[valid], diffs)
+
+                if pos_mode == "p1_static":
+                    p1_abs_err[(env_mode, bias_mode)] = abs(cdr_err)
+                elif pos_mode == "p2_step120":
+                    v_hold = valid & hold_mask
+                    hold_gt = float(np.sum(gt_ref[v_hold]))
+                    hold_err = float(np.sum(est[v_hold] - gt_ref[v_hold]))
+                    p2_holds_only_err_pct[(env_mode, bias_mode)] = (
+                        100.0 * hold_err / hold_gt if abs(hold_gt) > 1e-12 else float("nan")
+                    )
+
+                if bias_mode == "b1_clean":
+                    expected_lag = gt_ref * np.expm1((2.0 * tau_hr) / (3.0 * tau_decay_hr))
+                    lag_vis = _classify_transit_lag_visibility(est - gt_ref, expected_lag)
+                    valid_lag = valid & np.isfinite(expected_lag)
+                    if np.any(valid_lag):
+                        decay_lag_means.append(float(np.mean(expected_lag[valid_lag])))
+                else:
+                    est_b1 = est_by_key[(env_mode, "b1_clean", pos_mode)]
+                    obs_delta = est - est_b1
+                    expected_lag = np.full(n_hours, delta_lag_drift, dtype=np.float64)
+                    lag_vis = _classify_transit_lag_visibility(obs_delta, expected_lag)
+
+                raw_rows.append(
+                    (
+                        env_mode,
+                        bias_mode,
+                        pos_mode,
+                        total_cdr,
+                        cdr_err,
+                        cdr_err_pct,
+                        rmse,
+                        mean_bias,
+                        slope,
+                        lag_vis,
+                    )
+                )
+
+    final_rows: list[dict[str, object]] = []
+    for env_mode, bias_mode, pos_mode, total_cdr, cdr_err, cdr_err_pct, rmse, mean_bias, slope, lag_vis in raw_rows:
+        p1_err = p1_abs_err[(env_mode, bias_mode)]
+        if pos_mode == "p1_static":
+            ratio = 1.0
+        elif p1_err > 1e-12:
+            ratio = abs(cdr_err) / p1_err
+        else:
+            ratio = float("nan")
+        final_rows.append(
+            {
+                "env": env_mode,
+                "bias": bias_mode,
+                "pos": pos_mode,
+                "total_cdr_tco2": total_cdr,
+                "cdr_err_pct": cdr_err_pct,
+                "rmse_tco2_hr": rmse,
+                "mean_bias_tco2_hr": mean_bias,
+                "err_vs_p1_ratio": ratio,
+                "err_drift_slope_tco2_hr_day": slope,
+                "wtt_lag_visible": lag_vis,
+            }
+        )
+
+    ref_decay_lag = float(np.mean(decay_lag_means)) if decay_lag_means else float("nan")
+    return _CarouselBenchmarkSummary(
+        metrics_df=pl.DataFrame(final_rows, schema=_CAROUSEL_BENCHMARK_SCHEMA),
+        p2_holds_only_err_pct=p2_holds_only_err_pct,
+        ring_radius_km=ring_radius_m * 1e-3,
+        tri_area_km2=tri_area_m2 * 1e-6,
+        phi_start_tco2_hr=phi_0,
+        phi_end_tco2_hr=phi_end,
+        gt_total_tco2=gt_total_tco2,
+        hold_hours=hold_hours,
+        transit_hours=transit_hours,
+        decay_tau_days=decay_tau_days,
+        sensor_drifts=sensor_drifts,
+        ref_decay_lag_tco2_hr=ref_decay_lag,
+        ref_drift_lag_tco2_hr=delta_lag_drift,
+    )
+
+
+def run_carousel_bias_benchmark(
+    *,
+    vertices: Sequence[tuple[float, float]] = ACAPULCO_EDDY_VERTICES,
+    hold_hours: int = 72,
+    transit_hours: int = 24,
+    decay_tau_days: float = 10.0,
+    init_wind_heading_deg: float = 10.0,
+    sensor_drifts: tuple[SensorBiasDrift, SensorBiasDrift, SensorBiasDrift] = DEFAULT_CAROUSEL_SENSOR_DRIFT,
+    config: ACPFConfig | None = None,
+) -> pl.DataFrame:
+    """Run all 12 cells of the 3-ASV carousel bias-drift benchmark under strict WTT."""
+    return _run_carousel_bias_benchmark_details(
+        vertices=vertices,
+        hold_hours=hold_hours,
+        transit_hours=transit_hours,
+        decay_tau_days=decay_tau_days,
+        init_wind_heading_deg=init_wind_heading_deg,
+        sensor_drifts=sensor_drifts,
+        config=config,
+    ).metrics_df
+
+
+def print_bias_benchmark_metrics() -> None:
+    """pyproject.toml script [project.scripts]: `uv run acpf-bias-benchmark`.
+    Print setup header, 12-row WTT factorial carousel bias-drift table, and footer.
+    """
+    summary = _run_carousel_bias_benchmark_details()
+    total_hours = 3 * summary.hold_hours + 2 * summary.transit_hours
+    d_str = ", ".join(
+        f"Oshen{i + 1}=({d.static_bias_ppm:+.2f} ppm, {d.linear_drift_ppm_day:+.3f} ppm/d)"
+        for i, d in enumerate(summary.sensor_drifts)
+    )
+    mean_b0 = sum(d.static_bias_ppm for d in summary.sensor_drifts) / 3.0
+    mean_bd = sum(d.linear_drift_ppm_day for d in summary.sensor_drifts) / 3.0
+
+    print(
+        f"3-ASV Carousel Bias-Drift Benchmark (2x2x3, WTT strict): "
+        f"R_ring={summary.ring_radius_km:.1f} km, A_tri={summary.tri_area_km2:,.0f} km^2, "
+        f"Phi={summary.phi_start_tco2_hr:.0f}->{summary.phi_end_tco2_hr:.0f} tCO2/hr "
+        f"(tau={summary.decay_tau_days:g} d, 11d GT={summary.gt_total_tco2:,.0f} tCO2)"
+    )
+    print(
+        f"Schedule: {total_hours} hr (p2_step120 = 3x{summary.hold_hours} hr holds + "
+        f"2x{summary.transit_hours} hr transits); b2: {d_str} [mean=({mean_b0:+.4f}, {mean_bd:+.3f})]"
+    )
+    print(
+        f"Analytical WTT lag references: mean decay lag (b1)={summary.ref_decay_lag_tco2_hr:+.2f} tCO2/hr, "
+        f"common-mode drift lag (b2-b1)={summary.ref_drift_lag_tco2_hr:+.2f} tCO2/hr"
+    )
+    with benchmark_table_config():
+        print(summary.metrics_df)
+
+    holds_parts = [f"{env}/{bias}: {err:+.2f}%" for (env, bias), err in summary.p2_holds_only_err_pct.items()]
+    print("p2_step120 holds-only CDR err% [0/120/240 deg]: " + "; ".join(holds_parts))
+    print(
+        "wtt_lag_visible: yes (hr+mean) = mean within 35% & |lag|>=RMSE_nonlag | "
+        "yes (mean) = mean within 35%, |lag|<RMSE_nonlag | partial = 35-100% | no (masked)"
+    )

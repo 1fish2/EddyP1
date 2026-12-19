@@ -56,9 +56,13 @@ To help readers from diverse scientific and engineering backgrounds read [acpf_m
 | $\tau _ {\text{adv}}$ | `advection_timescale_s` *(proposed)* | s (or hr) | Air-mass advective transit time across the eddy $(D _ {\text{eddy}} / s _ {\text{poly}})$. |
 | $\tau _ {\text{backfill}}$ | `startup_backfill_window` | s | Optional early-mission window $[t _ 0,\thinspace t _ 0 + \tau _ {\text{backfill}})$ averaged for diagnostic startup backfill (`None` by default for strict warm-up). |
 | $\tau _ {\text{camp}}$ | `campaign_duration_d` *(proposed)* | d | Total field measurement campaign duration on the eddy. |
+| $\tau _ {\text{decay}}$ | `decay_tau_days` | d (math: s) | Exponential biological ocean CO₂ uptake decay timescale in the carousel bias-drift benchmark (default 10 d). |
 | $\tau _ {\text{eq}}$ | `equilibration_timescale_d` *(proposed)* | d | Carbonate-buffered ocean mixed-layer air-sea CO₂ equilibration e-folding timescale. |
+| $\bar{\tau} _ {\text{flux}}$ | `mean_transit_hours` | hr (math: s) | Flux-weighted mean Lagrangian parcel wind-travel time across downwind streamtubes for period $k$. |
+| $\tau _ {\text{hold}}$ | `hold_hours` | hr (math: s) | Per-orientation dwell duration during stepped 120° carousel holds (default 72 hr). |
 | $\tau _ {\max}$ | `max_transit_time` | s | Maximum allowed parcel back-trajectory transit duration before stagnation cutoff (`DEFAULT_MAX_TRANSIT_TIME`, default 36 hr). |
 | $\tau _ q$ | `tau_sec` | s | Lagrangian parcel wind-travel-time (synonymous with wind transit time; WTT = Wind-Travel-Time estimator) from upwind entry $\mathbf{x} _ {\text{up}}$ to downwind exit $\mathbf{p} _ {\text{exit}}$ (aggregated hourly as `mean_transit_hours` and `max_transit_hours`). |
+| $\tau _ {\text{trans}}$ | `transit_hours` | hr (math: s) | Rotation transit duration between consecutive stepped 120° carousel holds (default 24 hr). |
 | $\tau _ {\text{win}}$ | `window_duration` | s (or hr / d) | Trailing multi-period rolling-window duration $(\tau _ {\text{win}} = K _ {\text{win}}\thinspace \Delta t > 0)$, covering $(t _ k - \tau _ {\text{win}},\thinspace t _ k]$. |
 
 ---
@@ -69,6 +73,7 @@ To help readers from diverse scientific and engineering backgrounds read [acpf_m
 | :--- | :--- | :--- | :--- |
 | $A _ {\text{diam}}$ | `hull_area_m2` | m² | Enclosed 2D area $\xi _ {\text{diam}} d _ {12}^2$ of the extrapolated 4-vertex diamond ([acpf_math.md](acpf_math.md) Section 5.6). |
 | $A _ {\text{hull}}$ | `hull_area_m2` | m² | Enclosed 2D polygon area (`hull.volume` in 2D `ConvexHull`). |
+| $A _ {\text{tri}}$ | `tri_area_m2` | m² | Area of the inscribed equilateral 3-ASV triangle $(3\sqrt{3}/4) R _ {\text{ring}}^2$ in the carousel benchmark. |
 | $a _ {\text{wgs}}$ | `WGS84_SEMI_MAJOR_M` | m | 6,378,137.0 m (exact WGS 84 equatorial semi-major radius). |
 | $b _ {\text{wgs}}$ | `_WGS84_SEMI_MINOR_M` | m | $a _ {\text{wgs}}(1 - f _ {\text{wgs}})$ (≈ 6,356,752.314245 m, WGS 84 polar semi-minor radius). |
 | $d _ {12},\thinspace \hat{\mathbf{t}} _ {12}$ | `d12`, `(tx, ty)` | m, 1 | Euclidean chord length $\lVert \mathbf{p} _ {i _ 2} - \mathbf{p} _ {i _ 1} \rVert _ 2$ and unit chord vector between the two furthest real ASVs in diamond extrapolation ([acpf_math.md](acpf_math.md) Section 5.6). |
@@ -89,14 +94,16 @@ To help readers from diverse scientific and engineering backgrounds read [acpf_m
 | $Q _ {\text{iso}}$ | `hull_compactness` | 1 | Isoperimetric quotient (Polsby-Popper score, [acpf_math.md](acpf_math.md) Section 5.2). |
 | $\mathbf{R} _ {\text{enu}}(\phi _ 0, \lambda _ 0)$ | `enu_rotation_matrix` | 1 | 3×3 orthonormal rotation matrix from ECEF displacements to local East-North-Up (ENU) ([acpf_math.md](acpf_math.md) Section 3.3). |
 | $R _ {\text{patch}}$ | `patch_radius_m` *(proposed)* | m (or km) | Effective radius of the fertilized low $p\text{CO} _ 2$ surface ocean patch. |
-| $R _ {\text{ring}}$ | `ring_radius_m` *(proposed)* | m (or km) | Radial standoff distance of the ASV perimeter array from the eddy center. |
+| $R _ {\text{ring}}$ | `ring_radius_m` | m (or km) | Radial standoff distance of the ASV perimeter array from the eddy center. |
 | $r _ {\text{xy}}$ | `p` | m | Equatorial cylindrical radius $(X^2 + Y^2)^{1/2}$ ([acpf_math.md](acpf_math.md) Section 3.2). |
 | $s _ q$ | `s_nodes` | 1 | Normalized coordinate $s _ q \in (0, 1)$ of Gauss-Legendre streamtube quadrature node $q$ along downwind edge $e$ ([acpf_math.md](acpf_math.md) Section 6.1). |
 | $W _ {\text{plume}}$ | `plume_width_m` *(proposed)* | m (or km) | Cross-wind horizontal width of the downwind atmospheric CO₂ depletion plume at the perimeter. |
 | $\mathbf{x} _ {\text{up}}$ | `x_exit` | m | Historical upwind hull boundary intersection point of back-trajectory $q$ in Period $k$'s shared local ENU frame. |
 | $\mathbf{X} _ i = (X _ i, Y _ i, Z _ i)^\top$ | `raw_xyz` | m | 3D Earth-Centered Earth-Fixed (ECEF) position of ASV $i$ on the WGS 84 sea-level surface $(h _ {\text{ellip}} = 0)$. |
 | $\mathbf{X} _ {\text{sea},i,k}$ | `ecef_sea` | m | Period-averaged ASV ECEF position re-projected onto the sea-level WGS 84 ellipsoid $(h _ {\text{ellip}} = 0)$. |
+| $\alpha _ {\text{rot}}$ | `alpha_deg` | deg (math: rad) | Time-varying CCW rigid-body rotation angle of the 3-ASV carousel triangle. |
 | $\zeta _ {\text{bow}}$ | `theta` | rad | Bowring parametric reduced-latitude starter angle ([acpf_math.md](acpf_math.md) Section 3.2). |
+| $\vartheta _ i$ | `theta_rad` | deg (math: rad) | Instantaneous CCW ring azimuth $i \cdot 120^\circ + \alpha _ {\text{rot}}(t)$ of carousel ASV $i$. |
 | $\Delta \vartheta _ {\max}$ | `max_azimuthal_gap_deg` *(proposed)* | deg (or rad) | Maximum azimuthal angular gap between adjacent hull ASVs as viewed from the eddy centroid. |
 | $\lambda$ | `longitude` | rad (inputs in deg) | Geodetic longitude (East positive). |
 | $\lambda _ 0$ | `origin_lon` | rad | Reference longitude of the local ENU tangent plane origin, computed from the 3D ECEF centroid $\bar{\mathbf{X}}$. |
@@ -112,6 +119,8 @@ To help readers from diverse scientific and engineering backgrounds read [acpf_m
 | Symbol | Code Identifier | Units | Definition |
 | :--- | :--- | :--- | :--- |
 | $b _ i(t)$ | `co2_bias_ppm` *(proposed)* | ppm | Time-varying systematic calibration bias of reconciled CO₂ on ASV $i$ relative to the fleet reference. |
+| $b _ {0,i},\thinspace \bar{b} _ 0$ | `static_bias_ppm`, `mean_b0` | ppm | Static CO₂ calibration offset on ASV $i$ and its fleet arithmetic mean in the carousel benchmark. |
+| $\dot{b} _ i,\thinspace \bar{\dot{b}},\thinspace \bar{\dot{b}} _ s$ | `linear_drift_ppm_day`, `mean_drift_ppm_day` | ppm d⁻¹ (and ppm s⁻¹) | Linear temporal CO₂ calibration drift rate on ASV $i$, fleet mean in ppm d⁻¹, and fleet mean in ppm s⁻¹ $(\bar{\dot{b}} / 86400)$. |
 | $c _ {\text{down}}$ | `c_down` | ppm | Linearly interpolated dry-air CO₂ mole fraction at downwind quadrature point $\mathbf{p} _ {\text{exit}}$ at $t _ {\text{mid},k}$. |
 | $c _ i$ | `co2_ppm` | ppm | Reconciled dry-air CO₂ mole fraction for ASV $i$. |
 | $c _ {i,1},\thinspace c _ {i,2}$ | `co2_1`, `co2_2` | ppm | Period-averaged dry-air CO₂ mole fractions (μmol mol⁻¹) from sensor 1 and optional sensor 2 on ASV $i$ (`NaN` when absent). |
@@ -122,6 +131,7 @@ To help readers from diverse scientific and engineering backgrounds read [acpf_m
 | $\Delta c _ {\text{sig}}$ | `co2_drawdown_signal_ppm` *(proposed)* | ppm | True bulk-MBL cross-eddy dry-air CO₂ drawdown signal $(c _ {\text{upwind}} - c _ {\text{downwind}} > 0\text{ for ocean uptake})$. |
 | $\delta c _ i$ | `co2_sensor_diff_ppm` | ppm | Absolute dual-sensor discrepancy $\lvert c _ {i,1} - c _ {i,2} \rvert$ when both sensors are finite (`NaN` and unflagged for single-sensor ASVs). |
 | $D _ w$ | `wind_divergence_m2_s` | m² s⁻¹ | Raw discrete horizontal wind divergence around the hull using local per-ASV edge winds $\mathbf{w} _ {e,\text{local}}$. |
+| $\mathbf{g} _ c,\thinspace g _ {c,0}$ | `(gx, gy)`, `_CAROUSEL_G_C0_PPM_M` | ppm m⁻¹ | Instantaneous plane-linear spatial CO₂ gradient vector and initial reference magnitude in the carousel benchmark. |
 | $r _ {\text{const},i,k}$ | `wind_constancy` | 1 | Intra-period wind vector constancy ([acpf_math.md](acpf_math.md) Section 4.3; 1 = steady direction, 0 = complete turning cancellation). |
 | $s _ {\text{asv},i,k}$ | `asv_drift_speed_m_s` | m s⁻¹ | Frame-invariant scalar horizontal ground/drift speed of ASV $i$ between adjacent periods $k - 1$ and $k$ (with per-period maximum `max_asv_drift_speed_m_s`). |
 | $s _ i(t),\thinspace \bar{s} _ {i,k}$ | `s_w`, `s_bar` | m s⁻¹ | Instantaneous scalar wind speed ([acpf_math.md](acpf_math.md) Section 4.3) and its time-weighted period average on ASV $i$. |
@@ -142,6 +152,7 @@ To help readers from diverse scientific and engineering backgrounds read [acpf_m
 
 | Symbol | Code Identifier | Units | Value / Definition |
 | :--- | :--- | :--- | :--- |
+| $C _ {\text{col}}$ | `c_col` | (tCO₂ hr⁻¹)/(ppm m² s⁻¹) | Combined atmospheric column CO₂ mass scaling factor $\gamma _ {\text{unit}}\thinspace \kappa _ {\text{CO} _ 2}\thinspace H _ {\text{eff}}$. |
 | $g _ 0$ | `STANDARD_GRAVITY` | m s⁻² | 9.80665 (exact standard gravity). |
 | $H _ {\text{eff}}$ | `effective_mblh_m` | m | Density-weighted effective MBL column height ([acpf_math.md](acpf_math.md) Section 5.5). |
 | $H _ {\text{MBL}}$ | `mblh_m` | m | Marine Boundary Layer Height for period $k$ (required positive input). |
@@ -159,13 +170,16 @@ To help readers from diverse scientific and engineering backgrounds read [acpf_m
 | $V _ {\text{eff},k}$ | `effective_volume_m3` *(proposed)* | m³ | Density-weighted effective MBL control volume $A _ {\text{hull},k} H _ {\text{eff},k}$ ([acpf_math.md](acpf_math.md) Section 6.2). |
 | $x _ {\text{H} _ 2\text{O}}$ | `h2o_mole_fraction` *(proposed)* | mol mol⁻¹ | Atmospheric water-vapor mole fraction $(\approx e _ v / P _ {\text{atm}})$. |
 | $\gamma _ {\text{unit}}$ | `KG_PER_S_TO_T_PER_HR` | (tCO₂ hr⁻¹)/(kg s⁻¹) | 3600 / 1000 = 3.6 (exact). |
+| $\Delta _ {\text{lag,decay}},\thinspace \Delta _ {\text{lag,drift}}$ | `expected_lag`, `delta_lag_drift` | tCO₂ hr⁻¹ | Analytical WTT transit-lag flux errors from exponential uptake decay and common-mode linear sensor drift ([acpf_math.md](acpf_math.md) Section 6.6). |
 | $\kappa _ {\text{CO} _ 2}$ | `co2_mass_per_ppm_kg_m3` | kg m⁻³ ppm⁻¹ | Surface mass concentration of CO₂ per 1 ppm dry-air mole fraction ([acpf_math.md](acpf_math.md) Section 5.5). |
+| $\Phi _ 0$ | `phi_0` | tCO₂ hr⁻¹ | Initial $(t = 0)$ ocean CO₂ uptake rate in the decaying carousel benchmark. |
 | $\Phi _ {\text{edge},e}$ | `edge_outward_flux_tco2_hr` | tCO₂ hr⁻¹ | Outward lateral CO₂ mass flux across edge $e$ (positive = leaving polygon). |
 | $\Phi _ {\text{lat}}$ | `lateral_cdrr_tco2_hr` | tCO₂ hr⁻¹ | Net Carbon Dioxide Removal Rate estimated from horizontal (lateral) perimeter flux alone, before adding column storage (positive = net ocean uptake/removal). |
 | $\Phi _ {\text{mCDR}},\thinspace \Phi _ {\text{nat}}$ | `mcdr_cdrr_tco2_hr`, `natural_cdrr_tco2_hr` *(proposed)* | tCO₂ hr⁻¹ | Anthropogenic mCDR additionality removal rate and natural baseline eddy air-sea removal rate $(\Phi _ {\text{net}} = \Phi _ {\text{mCDR}} + \Phi _ {\text{nat}})$. |
 | $\Phi _ {\text{net}}$ | `net_cdrr_tco2_hr` | tCO₂ hr⁻¹ | Net surface CDRR computed via `WIND_TRAVEL_TIME` ([acpf_math.md](acpf_math.md) Section 6.1, default) or `COLUMN_STORAGE` (Section 6.2). |
 | $\Phi _ {\text{ship}}$ | `ship_emission_inside_tco2_hr` | tCO₂ hr⁻¹ | True diesel ship exhaust CO₂ emitted inside the moving hull boundary in the 2D PinG benchmark. |
 | $\Phi _ {\text{stor}}$ | `storage_flux_tco2_hr` | tCO₂ hr⁻¹ | Eulerian column storage contribution to surface CDRR (`COLUMN_STORAGE` mode). |
+| $\Phi _ {\text{true}}$ | `phi_true` | tCO₂ hr⁻¹ | Instantaneous analytical ocean CO₂ uptake rate $\Phi _ 0 e^{-t / \tau _ {\text{decay}}}$ in the carousel benchmark. |
 | $\psi _ {\text{lat}},\thinspace \psi _ {\text{net}}$ | `lateral_cdrr_tco2_km2_hr`, `net_cdrr_tco2_km2_hr` | tCO₂ km⁻² hr⁻¹ | Areal removal flux densities (removal rate per unit enclosed ocean surface area, i.e., $\Phi$ divided by $A _ {\text{hull}}$ in km²). |
 | $\psi _ {\text{ocean}},\thinspace \psi _ {\text{ref}}$ | `psi_grid`, `psi_ref_tco2_km2_hr` | tCO₂ km⁻² hr⁻¹ | Spatially varying Wanninkhof ocean CO₂ uptake density and its $U = 7$ m s⁻¹ patch reference rate in the 2D PinG benchmark ([acpf_math.md](acpf_math.md) Section 6.3). |
 
