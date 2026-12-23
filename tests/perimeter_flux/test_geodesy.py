@@ -356,7 +356,7 @@ class TestLocalENToLatLon:
         [ACAPULCO_EDDY_VERTICES, IDL_EQUATOR_EDDY_VERTICES],
         ids=["acapulco", "idl_equator"],
     )
-    def test_round_trip_origin_exact_and_eddy_rim_accuracy(self, vertices):
+    def test_round_trip_origin_exact_and_eddy_rim_accuracy(self, vertices: tuple[tuple[float, float], ...]):
         lats = np.array([p[0] for p in vertices], dtype=np.float64)
         lons = np.array([p[1] for p in vertices], dtype=np.float64)
         xy_m, origin_lat_deg, origin_lon_deg = project_latlon_to_local_en(lats, lons)
