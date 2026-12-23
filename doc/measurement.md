@@ -3,7 +3,7 @@
 This document specifies the **field measurement experiment design** for quantifying marine Carbon Dioxide Removal (mCDR) via Downwelling Eddy Fertilization (DEF) using the Atmospheric CO₂ Perimeter Flux (ACPF) method.
 
 - **Scope distinction**: This file covers **pre-collection and field-operational factors** that govern the physical signal-to-noise ratio (SNR) and determine the quality of the raw dataset collected at sea (eddy selection, Autonomous Surface Vehicle [ASV] fleet sizing, perimeter positioning, gas drying, calibration protocols, onboard meteorology, and mission duration).
-- **Companion specifications**: Post-collection mathematical transformations, resampling integrals, quality-assurance flags, and software analysis refinements are documented in [acpf_math.md](acpf_math.md). The unified, collision-free symbol and constant glossary is maintained in [symbols.md](symbols.md), and general scientific and oceanographic background is in [science_background.md](science_background.md).
+- **Companion specifications**: Post-collection mathematical transformations, resampling integrals, quality-assurance flags, and software analysis refinements are documented in [acpf_math.md](acpf_math.md). Phase 1 natural-eddy field protocols, sensor audits, and 3-ASV routing are specified in [phase1.md](phase1.md). The unified, collision-free symbol and constant glossary is maintained in [symbols.md](symbols.md), and general scientific and oceanographic background is in [science_background.md](science_background.md).
 
 Reference methodology: Fiekowsky, P., Vijay, A., & Jami, A. (2026), *Measuring large-scale mCDR using a novel Atmospheric CO₂ Perimeter Flux (ACPF) method*, Frontiers in Climate, DOI `10.3389/fclim.2026.1941538`.
 
@@ -249,30 +249,8 @@ $$
 
 ---
 
-### 3.4 Evaluation of Upwind–Downwind ASV Swapping Protocol
+### 3.4 In-Situ Bias Cancellation & Phase 1 Field Protocols
 
-A natural field validation protocol is to deploy the ASV fleet in fixed upwind and downwind stations for a first measurement period (Period 1), then **swap the upwind and downwind ASVs** for a second measurement period (Period 2). Because inter-ASV CO₂ bias is the largest potential error source in ACPF (Rank 1: 100–2,000% of signal), this crossover design has strong diagnostic value alongside clear operational trade-offs.
+Because inter-ASV CO₂ bias and drift are the largest error sources in ACPF (Rank 1: 100–2,000% of signal)—especially on single-sensor-per-ASV fleets without onboard zero-gas scrubbers—in-situ role swapping and periodic **calibration rendezvous** are essential complements to pre- and post-deployment intercomparisons. Reversing upwind and downwind assignments cancels static platform offsets identically and provides a direct sign-flip falsification test, while pairwise or 3-way co-located rendezvous track temporal drift without assuming stationary ocean uptake.
 
-#### 1. What Swapping Solves (Bias Cancellation & Sign-Flip Falsification)
-
-Let $\Delta c _ {\text{sig}}^{(p)} = c _ {\text{up}}^{(p)} - c _ {\text{down}}^{(p)}$ be the true cross-eddy CO₂ drawdown in period $p \in \lbrace 1, 2 \rbrace$, and let $\Delta b _ {UD}^{(p)} = \bar{b} _ U^{(p)} - \bar{b} _ D^{(p)}$ be the mean calibration offset between the Period 1 upwind group $(U)$ and downwind group $(D)$. Then:
-
-$$
-\Delta c _ {\text{obs}}^{(1)} = \Delta c _ {\text{sig}}^{(1)} + \Delta b _ {UD}^{(1)} + \epsilon^{(1)}, \qquad \Delta c _ {\text{obs}}^{(2)} = \Delta c _ {\text{sig}}^{(2)} - \Delta b _ {UD}^{(2)} + \epsilon^{(2)}
-$$
-
-- **Exact cancellation of static offsets**: Averaging Periods 1 and 2 gives $\frac{1}{2}(\Delta c _ {\text{obs}}^{(1)} + \Delta c _ {\text{obs}}^{(2)}) = \frac{1}{2}(\Delta c _ {\text{sig}}^{(1)} + \Delta c _ {\text{sig}}^{(2)}) + \frac{1}{2}(\Delta b _ {UD}^{(1)} - \Delta b _ {UD}^{(2)})$. Any time-invariant platform CO₂ bias (and symmetric anemometer speed/heading bias) cancels identically in concentration space—including post-rendezvous offsets introduced by transit shock or harbor-to-ocean thermal shifts that pre-deployment calibration rendezvous miss.
-- **In-situ bias diagnostic & falsification test**: Half the difference $\frac{1}{2}(\Delta c _ {\text{obs}}^{(1)} - \Delta c _ {\text{obs}}^{(2)})$ directly isolates $\Delta b _ {UD}$ whenever the eddy signal is steady $(\Delta c _ {\text{sig}}^{(1)} \approx \Delta c _ {\text{sig}}^{(2)})$, providing a decisive **sign-flip test**: real ocean uptake keeps $\Delta c _ {\text{obs}} > 0$ after the swap, whereas an instrument-offset artifact reverses sign.
-
-#### 2. Limitations, Confounding Risks, and Operational Costs
-
-- **Non-stationary ocean & wind regimes**: In a naturally-fertilized bloom eddy, biological uptake $\Delta p\text{CO} _ 2$, wind speed $s _ {\text{poly}}$, and $H _ {\text{eff}}$ vary from week to week. Because $\Phi \propto H _ {\text{eff}} s _ {\text{poly}} \Delta c$, static CO₂ offsets cancel cleanly in flux space only if mean $H _ {\text{eff}} s _ {\text{poly}}$ matches across Periods 1 and 2, and genuine bloom decay between periods aliases into the raw half-difference as apparent bias. Solving jointly for per-ASV offsets $\hat{b} _ i(t)$ and flux across both periods ([acpf_math.md](acpf_math.md) Section 7.1 item 2) resolves this mismatch.
-- **Linear vs. static sensor drift**: A two-period **AB** swap eliminates static bias but leaves half the linear temporal drift accumulated between period midpoints; canceling linear drift requires a three- or four-period **ABA** / **ABBA** reversal.
-- **Cross-diameter transit downtime**: Micro-ASVs cruising at 0.5–1.0 m s⁻¹ (~40–85 km day⁻¹) require **2.5–5 days** to sail straight across a 200 km eddy, collapsing convex-hull compactness $Q _ {\text{iso}}$ and creating multi-day science gaps between periods.
-
-#### 3. Practical Recommendation: 3-ASV Cyclic Perimeter Carousel Rotation
-
-- **Verdict**: Upwind–downwind swapping is **highly valuable—and near-essential—for Phase 1's 3-ASV, single-CO₂-sensor-per-ASV fleet**, where no intra-hull dual-sensor cross-check exists to detect individual sensor drift. It complements (and does not replace) pre/post and periodic calibration rendezvous.
-- **Preferred field execution (3-way cyclic carousel)**: Rather than cutting straight across the eddy interior, rotate the 3 ASVs synchronously **around the perimeter circumference** in 120° steps (`ABC -> BCA -> CAB`, ~3–5 days per 120° arc along a 220 km ring at 0.5–0.8 m s⁻¹) or maintain a continuous slow azimuthal patrol. Each vessel takes a turn at the downwind apex and both upwind flanks:
-  - *Zero geometric downtime*: The equilateral triangle remains intact $(Q _ {\text{iso}} \approx 0.605)$ throughout the transition, and tangential motion along a circle is orthogonal to the outward edge normal $(\mathbf{w} _ {\text{asv}} \cdot \hat{\mathbf{n}} _ e \approx 0)$, adding negligible moving-boundary flux error.
-  - *Individual single-sensor fault isolation*: Averaging the three cyclic configurations cancels **all three** static platform offsets $(b _ 1, b _ 2, b _ 3)$ identically because $\sum _ {i=1}^3 (b _ i - \bar{b}) = 0$, while comparing the three states directly identifies **which specific single-sensor ASV** has drifted (something a 2-ASV swap alone cannot disambiguate).
+For the complete **Phase 1 natural-eddy validation and mapping protocol**—including the adopted **3-ASV Hybrid Shuttle-Rover Relay-Swap design** (straight downwind streamline mapping + broad V-tack upwind return for zero-downtime closed-loop calibration and 3-ASV vs. 2-ASV geometry validation), C-Star / Vaisala GMP252 engineering audits, and parameter selections—see [phase1.md](phase1.md). Quantitative bias/drift comparisons between the 3-ASV perimeter carousel and Shuttle-Rover Relay-Swap protocols are implemented in `src/perimeter_flux/synthetic.py` (`uv run acpf-bias-benchmark`).

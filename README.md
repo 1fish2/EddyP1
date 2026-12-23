@@ -20,6 +20,18 @@ The Atmospheric CO₂ Perimeter Flux (ACPF) method described in:
   ![C-Star on the ocean](doc/c-star%20on%20the%20ocean.jpg)
   ![C-Stars in a raft](doc/c-stars%20in%20a%20raft.jpg)
 
+## Initial Components
+
+* ACPF pipeline technical documentation:
+  * **[Scientific, Oceanographic, and Mathematical Background](doc/science_background.md)**
+  * **[ACPF Unified Mathematical Symbol & Constant Glossary](doc/symbols.md)**
+  * **[Phase 1 Field Experiment Protocol: Natural-Eddy ACPF Validation & Mapping (first deployment)](doc/phase1.md)**
+  * **[ACPF Field Experiment Design & Signal-to-Noise Catalog](doc/measurement.md)**
+  * **[Atmospheric CO₂ Perimeter Flux (ACPF) Mathematical Specification](doc/acpf_math.md)**
+* Marimo notebook to visualize wind flow and ACPF analysis.
+
+![a wind flow direction visualization](doc/visualization.png "initial wind flow direction visualization")
+
 ## Earth Data Visualization Tools
 
 * [NASA Worldview](https://worldview.earthdata.nasa.gov/?v=-220.394549586033,-196.57913863316554,99.43043196175228,200.2567099899175&z=1&l=Reference_Labels_15m(hidden),Admin_Boundaries(hidden),DoS_International_Boundaries(hidden),Coastlines_15m(hidden),TOPEX-Poseidon_JASON_Sea_Surface_Height_Anomalies_US_West_Coast_GAFECC(hidden),TOPEX-Poseidon_JASON_Sea_Surface_Height_Anomalies_Reconstructed(hidden),TOPEX-Poseidon_JASON_Sea_Surface_Height_Anomalies_GDR_Cycles(hidden),JPL_MEaSUREs_L4_Sea_Surface_Height_Anomalies,S3B_OLCI_Chlorophyll_a(hidden),VIIRS_NOAA20_Chlorophyll_a(hidden),SEAWIFS_ORBVIEW-2_GAC_Chlorophyll_a,OCO-3_Carbon_Dioxide_Global_Mean_Difference,OCO-2_Carbon_Dioxide_Global_Mean_Difference(hidden),VIIRS_NOAA21_CorrectedReflectance_TrueColor(hidden),VIIRS_NOAA20_CorrectedReflectance_TrueColor(hidden),VIIRS_SNPP_CorrectedReflectance_TrueColor(hidden),MODIS_Aqua_CorrectedReflectance_TrueColor(hidden)&lg=true&t=2018-08-15-T19%3A35%3A28Z) showing Surface Height Anomalies
@@ -28,17 +40,6 @@ The Atmospheric CO₂ Perimeter Flux (ACPF) method described in:
 * [Ocean Chlorophyll Data Explorer](https://oceanchlorophyll.com/)
 * [F4CR-CDRR](https://github.com/F4CR/f4cr-cdrr/tree/main)
 * [Web-based visualization of CO2 satellite data](https://github.com/F4CR/visualization)
-
-## Initial Components
-
-* ACPF pipeline technical documentation:
-  * **[Scientific, Oceanographic, and Mathematical Background](doc/science_background.md)**
-  * **[ACPF Unified Mathematical Symbol & Constant Glossary](doc/symbols.md)**
-  * **[ACPF Field Experiment Design & Signal-to-Noise Catalog](doc/measurement.md)**
-  * **[Atmospheric CO₂ Perimeter Flux (ACPF) Mathematical Specification](doc/acpf_math.md)**
-* Marimo notebook to visualize wind flow and ACPF analysis.
-
-![a wind flow direction visualization](doc/visualization.png "initial wind flow direction visualization")
 
 ## Instructions
 
