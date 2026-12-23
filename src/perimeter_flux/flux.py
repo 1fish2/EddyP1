@@ -468,7 +468,7 @@ def compute_period_flux(
         xi = config.diamond_offset_ratio
         hull_area_m2 = xi * best_d2
         if hull_area_m2 < config.min_hull_area_m2:
-            # Co-located or tightly rafted cluster (< 2 distinct perimeter stations)
+            # Co-located cluster (< 2 distinct perimeter stations)
             return _degraded_result(ErrorBar.INSUFFICIENT_ASVS, h_eff=h_eff)
 
         x_a, y_a = float(xy_m[best_i1, 0]), float(xy_m[best_i1, 1])

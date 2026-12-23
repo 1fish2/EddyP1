@@ -45,7 +45,7 @@ Interpolating asynchronous vessel positions in 3D Earth-Centered Earth-Fixed (EC
 
 #### Key Science & Engineering Terms
 
-- **mCDR (marine Carbon Dioxide Removal)**: Intentional ocean interventions (such as localized nutrient fertilization in downwelling eddies) that accelerate atmospheric CO₂ uptake and durable ocean carbon storage.
+- **mCDR (marine Carbon Dioxide Removal)**: Intentional ocean interventions (such as Downwelling Eddy Fertilization) that accelerate atmospheric CO₂ uptake and durable ocean carbon storage.
 - **CDRR (Carbon Dioxide Removal Rate)**: Net mass rate of atmospheric CO₂ absorbed across the enclosed sea surface, reported in metric tonnes of CO₂ per hour (tCO₂ hr⁻¹), with positive values denoting net ocean uptake.
 - **MRV (Monitoring, Reporting, and Verification)**: Quantitative measurement and uncertainty auditing required to verify net carbon sequestration.
 - **WTT (Wind-Travel-Time)**: Acronym for ACPF's default Lagrangian estimator (`FluxMethod.WIND_TRAVEL_TIME`, Section 6.1). In ACPF, **Wind Travel Time** and **Wind Transit Time** (symbol $\tau _ q$, `tau_sec`, aggregated hourly as `mean_transit_hours` and `max_transit_hours`) denote the same physical quantity: the duration an air parcel takes to cross the perimeter hull from upwind entry $\mathbf{x} _ {\text{up}}$ to downwind exit $\mathbf{p} _ {\text{exit}}$.
@@ -394,7 +394,7 @@ $$
 
 When $N _ {\text{tot}} = 2$, or when $N _ {\text{tot}} \ge 3$ fails step 2 of Section 5.2 (collinear line, `QhullError`, sliver $Q _ {\text{iso}} < Q _ {\text{iso,min}}$, or $A _ {\text{hull}} < A _ {\min}$):
 
-- **Anchor selection & minimum-span guard**: Among real valid ASVs sorted alphabetically by `asv_id`, choose the furthest pair $(i _ 1, i _ 2)$ maximizing $d _ {12} = \lVert \mathbf{p} _ {i _ 2} - \mathbf{p} _ {i _ 1} \rVert _ 2$ (alphabetical tie-break guarantees `id_1 < id_2`). If the extrapolated diamond area $A _ {\text{diam}} = \xi _ {\text{diam}} d _ {12}^2 < A _ {\min}$ (including `d12 = 0`, e.g., co-located raft calibration), fewer than two distinct perimeter stations exist; return `NaN` flux with `ErrorBar.INSUFFICIENT_ASVS`.
+- **Anchor selection & minimum-span guard**: Among real valid ASVs sorted alphabetically by `asv_id`, choose the furthest pair $(i _ 1, i _ 2)$ maximizing $d _ {12} = \lVert \mathbf{p} _ {i _ 2} - \mathbf{p} _ {i _ 1} \rVert _ 2$ (alphabetical tie-break guarantees `id_1 < id_2`). If the extrapolated diamond area $A _ {\text{diam}} = \xi _ {\text{diam}} d _ {12}^2 < A _ {\min}$ (including `d12 = 0`, e.g., co-located calibration rendezvous), fewer than two distinct perimeter stations exist; return `NaN` flux with `ErrorBar.INSUFFICIENT_ASVS`.
 
 - **CCW 4-vertex diamond & midpoint pseudo-ASVs**: Let $\Delta \mathbf{p} = \mathbf{p} _ {i _ 2} - \mathbf{p} _ {i _ 1} = (\Delta x, \Delta y)^\top$, $\hat{\mathbf{t}} _ {12} = \Delta \mathbf{p} / d _ {12}$, and $\mathbf{p} _ {\text{mid}} = (\mathbf{p} _ {i _ 1} + \mathbf{p} _ {i _ 2}) / 2$. Place two pseudo-ASVs at perpendicular distance $\xi _ {\text{diam}} d _ {12}$ from $\mathbf{p} _ {\text{mid}}$ with midpoint-interpolated state $c^\ast = (c _ {i _ 1} + c _ {i _ 2}) / 2$ and $\mathbf{w}^\ast = (\mathbf{w} _ {i _ 1} + \mathbf{w} _ {i _ 2}) / 2$:
 
@@ -567,7 +567,7 @@ Items below catalog **post-collection mathematical and algorithmic refinements**
    - Weight $\bar{\mathbf{w}} _ k$ and $c _ {\text{ref}}$ by adjacent perimeter arclength $w _ j = (L _ {\text{prev}(j)} + L _ {\text{next}(j)}) / (2 L _ {\text{perim}})$ rather than equal vertex count `1 / N` to eliminate azimuthal clustering bias.
 
 2. **Dynamic inter-ASV CO₂ baseline calibration model $\hat{b} _ i(t)$ (sub-ppm critical; 0.1 ppm ≈ 870 tCO₂ hr⁻¹)**:
-   - Estimate slowly drifting per-ASV calibration offsets $\hat{b} _ i(t)$ post-collection from pre/post co-location raft epochs, unperturbed upwind-arc consistency constraints, and wind-reversal periods, and add a tighter post-calibration differential threshold tier (around 0.2–0.5 ppm) alongside raw $\delta _ {\text{CO} _ 2,\max} = 2.0$ ppm.
+   - Estimate slowly drifting per-ASV calibration offsets $\hat{b} _ i(t)$ post-collection from pre/post and periodic calibration rendezvous epochs, unperturbed upwind-arc consistency constraints, and wind-reversal periods, and add a tighter post-calibration differential threshold tier (around 0.2–0.5 ppm) alongside raw $\delta _ {\text{CO} _ 2,\max} = 2.0$ ppm.
 
 3. **Vertical surface-layer-to-MBL wind & scalar profile scaling (15–35% speed, 10°–25° angle, 5–25% near-sink scalar gradient)**:
    - Map ASV winds measured at $z _ {\text{anem}}$ (≈ 0.5–1.5 m) up to column-mean MBL transport velocity using Monin-Obukhov Similarity Theory with Charnock sea-surface roughness $z _ 0 = \alpha _ {\text{ch}} u _ \ast^2 / g _ 0$ and Ekman layer directional turning $\beta _ {\text{ek}}$ (or blend with `WindMode.EXTERNAL` MBL-integrated reanalysis winds).

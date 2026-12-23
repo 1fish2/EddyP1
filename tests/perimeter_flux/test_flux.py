@@ -670,14 +670,14 @@ class TestDegenerateGeometryAndInsufficientInputs:
         assert res_same.n_asvs_hull == 0
         assert res_same.edges == ()
 
-        # 2. Calibration raft: 2 ASVs ~55 m apart (A_diam << 1 km^2)
-        raft_2 = [
+        # 2. Calibration rendezvous: 2 ASVs ~55 m apart (A_diam << 1 km^2)
+        group_2 = [
             ASVObservation("Oshen1", 13.4000, -101.7000, 5.0, 0.0, 415.0, 415.0),
             ASVObservation("Oshen2", 13.4000, -101.6995, 5.0, 0.0, 415.0, 415.0),
         ]
-        res_raft = compute_period_flux(raft_2, 1000.0)
-        assert res_raft.error_bar is ErrorBar.INSUFFICIENT_ASVS
-        assert math.isnan(res_raft.lateral_cdrr_tco2_hr)
+        res_group = compute_period_flux(group_2, 1000.0)
+        assert res_group.error_bar is ErrorBar.INSUFFICIENT_ASVS
+        assert math.isnan(res_group.lateral_cdrr_tco2_hr)
 
         # 3. Tiny 3-ASV triangle (~540 m span -> A_diam ~ 0.15 km^2 < 1 km^2)
         tiny = [
