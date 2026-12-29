@@ -866,7 +866,7 @@ def benchmark_table_config() -> pl.Config:
         tbl_hide_column_data_types=True,
         tbl_hide_dataframe_shape=True,
         tbl_width_chars=shutil.get_terminal_size(fallback=(200, 24)).columns,
-        float_precision=2,
+        float_precision=3,
     )
 
 
@@ -891,7 +891,9 @@ def print_benchmark_metrics() -> None:
 
 CAROUSEL_ENV_MODES: tuple[str, ...] = ("e1_steady", "e2_var_wind")
 CAROUSEL_BIAS_MODES: tuple[str, ...] = ("b1_clean", "b2_bias_drift")
-CAROUSEL_POS_MODES: tuple[str, ...] = ("p1_static", "p2_step120", "p3_cont360")
+CAROUSEL_POS_MODES: tuple[str, ...] = ("p1_static",  # fixed 3-ASV triangle
+                                       "p2_step120",  # 120° step 3-ASV carousel
+                                       "p3_cont360")  # continuous 3-ASV carousel
 
 _CAROUSEL_MBLH_M = 950.0
 _CAROUSEL_U0_M_S = 7.0
@@ -1438,7 +1440,14 @@ def print_bias_benchmark_metrics() -> None:
 # 3-ASV Hybrid Shuttle-Rover Relay-Swap Bias-Drift Benchmark
 # ---------------------------------------------------------------------------
 
-SHUTTLE_POS_MODES: tuple[str, ...] = ("s1_raw_vtack", "s2_cal_vtack", "s3_cal_pair")
+"""3-ASV Shuttle-Rover Relay-Swap trajectory analysis variants:
+    * Raw vs. calibrate_relay_rendezvous_co2.
+    * Keep the rover in the compute_acpf input dataframe (vtack mixed hull vs. pair station-keepers only).
+"""
+SHUTTLE_POS_MODES: tuple[str, ...] = (
+    "s1_raw_vtack",  # raw 6-swap, mixed hull
+    "s2_cal_vtack",  # relay-cal, mixed hull
+    "s3_cal_pair")  # relay-cal, station pair
 
 _SHUTTLE_GT_SCHEMA = pl.Schema(
     {
