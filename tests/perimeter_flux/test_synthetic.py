@@ -740,7 +740,9 @@ class TestShuttleRoverBiasBenchmark:
 
         # Calibrated CO2 matches b1_clean + pure fleet-mean common-mode drift
         asv_clean, _, _ = generate_shuttle_rover_case("e1_steady", "b1_clean", "s1_raw_vtack")
-        joined = asv_cal.join(asv_clean.select(["asv_id", "timestamp", pl.col("co2_1").alias("c_clean")]), on=["asv_id", "timestamp"])
+        joined = asv_cal.join(
+            asv_clean.select(["asv_id", "timestamp", pl.col("co2_1").alias("c_clean")]), on=["asv_id", "timestamp"]
+        )
         t0 = joined["timestamp"].min()
         t_days = (joined["timestamp"] - t0).dt.total_seconds().to_numpy() / 86_400.0
         expected_common = mean_b0 + mean_bd * t_days
