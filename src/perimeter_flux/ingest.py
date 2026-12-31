@@ -8,11 +8,9 @@ row under the mixed L2-spatial + L1-temporal metric, and writes a sorted CSV fil
 
 from __future__ import annotations
 
-import contextlib
 import gzip
 import io
 import math
-import sys
 import time
 import urllib.error
 import urllib.parse
@@ -20,8 +18,9 @@ import urllib.request
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TextIO
+from typing import Any, NamedTuple
 
+import json5
 import numpy as np
 import polars as pl
 from numpy.typing import NDArray
@@ -87,34 +86,57 @@ def compose_dataset_url(
     return f"{BASE_DATA_URL}/{encoded_folder}/{encoded_dataset_name}"
 
 
-def fetch_csv_bytes(url: str) -> io.BytesIO:
+class FetchResult(NamedTuple):
+    """Downloaded CSV byte stream together with HTTP provenance metadata."""
+
+    stream: io.BytesIO
+    requested_url: str
+    resolved_url: str
+    downloaded_at_utc: str
+    http_last_modified: str | None
+    content_type: str | None
+
+
+class TransformResult(NamedTuple):
+    """Transformed ASV DataFrame together with borrowed-wind summary statistics."""
+
+    df: pl.DataFrame
+    borrowed_wind_data: dict[str, int | float]
+
+
+def fetch_csv_bytes(url: str) -> FetchResult:
     """Fetch CSV content from URL, falling back from ``.csv`` to ``.csv.gz`` on 404.
 
     Decompresses gzipped payloads (detected via magic bytes ``0x1f 0x8b``) and
-    returns the raw CSV bytes in an in-memory ``io.BytesIO`` buffer.
+    returns a ``FetchResult`` containing the raw CSV bytes and HTTP provenance.
     """
     headers = {
         "User-Agent": "EddyP1-Explorer/1.0",
         "Accept-Encoding": "gzip",
     }
 
-    def _download(target_url: str) -> bytes:
+    def _download(target_url: str) -> tuple[bytes, str, str | None, str | None]:
         req = urllib.request.Request(target_url, headers=headers)
         with urllib.request.urlopen(req) as resp:
-            return resp.read()
+            content = resp.read()
+            resolved_url = resp.geturl()
+            last_modified = resp.headers.get("Last-Modified")
+            content_type = resp.headers.get("Content-Type")
+        return content, resolved_url, last_modified, content_type
 
     target_url = url
     start_time = time.perf_counter()
     try:
         print(f"Fetching: {target_url}")
-        content = _download(target_url)
+        content, resolved_url, last_modified, content_type = _download(target_url)
     except urllib.error.HTTPError as err:
         if err.code == 404 and target_url.endswith(".csv"):
             gz_url = f"{target_url}.gz"
-            print(f".csv returned 404. Falling back to: {gz_url}")
-            content = _download(gz_url)
+            print(f".csv returned 404. Trying: {gz_url}")
+            content, resolved_url, last_modified, content_type = _download(gz_url)
         else:
             raise
+    downloaded_at_utc = datetime.now(UTC).strftime(CSV_DATETIME_FORMAT)
     elapsed = time.perf_counter() - start_time
     print(f"Download elapsed time: {elapsed:.2f}s")
 
@@ -122,7 +144,14 @@ def fetch_csv_bytes(url: str) -> io.BytesIO:
         print("Decompressing gzipped payload...")
         content = gzip.decompress(content)
 
-    return io.BytesIO(content)
+    return FetchResult(
+        stream=io.BytesIO(content),
+        requested_url=url,
+        resolved_url=resolved_url,
+        downloaded_at_utc=downloaded_at_utc,
+        http_last_modified=last_modified,
+        content_type=content_type,
+    )
 
 
 def enrich_wind_metrics(df: pl.DataFrame) -> pl.DataFrame:
@@ -285,7 +314,7 @@ def find_nearest_spatiotemporal(
 def transform_asv_dataset(
     df: pl.DataFrame,
     time_weight_m_per_hr: float = TIME_TO_METERS_PER_HOUR,
-) -> pl.DataFrame:
+) -> TransformResult:
     """Filter ASV rows, normalize columns/timestamps, borrow missing winds, and sort.
 
     Steps:
@@ -344,6 +373,7 @@ def transform_asv_dataset(
     needs_wind_mask = asv_df.select((~valid_wind_expr).alias("needs"))["needs"].to_numpy()
     u_out = asv_df["u_wind"].cast(pl.Float64).to_numpy().copy()
     v_out = asv_df["v_wind"].cast(pl.Float64).to_numpy().copy()
+    borrowed_wind_data: dict[str, int | float] = {"row_count": 0, "donor_row_count": 0}
 
     if np.any(needs_wind_mask):
         targets = asv_df.filter(~valid_wind_expr)
@@ -376,15 +406,26 @@ def transform_asv_dataset(
         dt_hr = np.abs(target_t_m - donor_t_m[nearest_idx]) / time_weight_m_per_hr
         spatial_km = np.linalg.norm(target_xyz - donor_xyz[nearest_idx], axis=1) / 1_000.0
         score_km = spatial_km + (dt_hr * time_weight_m_per_hr) / 1_000.0
+        borrowed_wind_data = {
+            "row_count": targets.height,
+            "donor_row_count": donors.height,
+            "spatial_distance_max_km": float(np.max(spatial_km)),
+            "spatial_distance_median_km": float(np.median(spatial_km)),
+            "temporal_distance_max_hr": float(np.max(dt_hr)),
+            "temporal_distance_median_hr": float(np.median(dt_hr)),
+            "combined_score_max_km": float(np.max(score_km)),
+            "combined_score_median_km": float(np.median(score_km)),
+        }
         print(
-            f"Borrowed wind for {targets.height:,} of {asv_df.height:,} ASV row(s) "
-            f"from {donors.height:,} donor row(s):"
+            f"Borrowed wind for {targets.height:,} of {asv_df.height:,} ASV row(s) from {donors.height:,} donor row(s):"
         )
-        print(f"  |dt| (hr):              median={float(np.median(dt_hr)):.2f}, max={float(np.max(dt_hr)):.2f}")
-        print(f"  Spatial distance (km):  median={float(np.median(spatial_km)):.2f}, max={float(np.max(spatial_km)):.2f}")
+        print(
+            f"  Spatial distance (km):  median={float(np.median(spatial_km)):.2f}, max={float(np.max(spatial_km)):.2f}"
+        )
+        print(f"  Temporal distance (hr): median={float(np.median(dt_hr)):.2f}, max={float(np.max(dt_hr)):.2f}")
         print(f"  Combined score (km):    median={float(np.median(score_km)):.2f}, max={float(np.max(score_km)):.2f}")
 
-    return (
+    result_df = (
         asv_df.with_columns(
             pl.Series("u_wind", u_out, dtype=pl.Float64),
             pl.Series("v_wind", v_out, dtype=pl.Float64),
@@ -393,22 +434,41 @@ def transform_asv_dataset(
         .select(OUTPUT_COLUMNS)
         .sort(["timestamp", "asv_id"])
     )
+    return TransformResult(df=result_df, borrowed_wind_data=borrowed_wind_data)
 
 
-class _TeeStream:
-    """Write text identically to both a primary stream and an in-memory buffer."""
+def _build_column_metadata(df: pl.DataFrame) -> dict[str, dict[str, Any]]:
+    """Build per-column manifest statistics for a transformed ASV DataFrame."""
+    columns_meta: dict[str, dict[str, Any]] = {}
+    for col in df.columns:
+        dtype = df.schema[col]
+        series = df[col]
+        col_min: str | float | None = None
+        col_max: str | float | None = None
 
-    def __init__(self, primary: TextIO, buffer: io.StringIO) -> None:
-        self._primary = primary
-        self._buffer = buffer
+        if isinstance(dtype, pl.Datetime):
+            stats = df.select(
+                min=pl.col(col).min().dt.strftime(CSV_DATETIME_FORMAT),
+                max=pl.col(col).max().dt.strftime(CSV_DATETIME_FORMAT),
+            )
+            col_min = stats["min"][0]
+            col_max = stats["max"][0]
+        elif dtype.is_numeric():
+            stats = df.select(
+                min=pl.col(col).min().cast(pl.Float64),
+                max=pl.col(col).max().cast(pl.Float64),
+            )
+            col_min = stats["min"][0]
+            col_max = stats["max"][0]
 
-    def write(self, data: str) -> int:
-        self._buffer.write(data)
-        return self._primary.write(data)
-
-    def flush(self) -> None:
-        self._buffer.flush()
-        self._primary.flush()
+        columns_meta[col] = {
+            "dtype": str(dtype),
+            "min": col_min,
+            "max": col_max,
+            "count": int(series.count()),
+            "null_count": int(series.null_count()),
+        }
+    return columns_meta
 
 
 def process_dataset(
@@ -416,15 +476,14 @@ def process_dataset(
     output_csv_path: Path,
     columns: Sequence[str] = SELECTED_COLUMNS,
 ) -> pl.DataFrame:
-    """Download the dataset once, transform ASV rows, save CSV and manifest, and return the result.
+    """Download the dataset once, transform ASV rows, save CSV and ``.meta.json5`` sidecar.
 
-    Copies all stdout output emitted by ``transform_asv_dataset()`` and ``process_dataset()``
-    (including the UTC source download completion timestamp, ASV spatial extent, and temporal
-    extent) to a manifest file beside ``output_csv_path`` with ``.csv`` replaced by
-    ``-manifest.txt``.
+    Serializes source provenance and output manifest metadata as pretty-printed JSON5
+    (2-space indent, unquoted identifier keys, no trailing commas, preserving ``NaN`` and
+    ``±Infinity``), writes it to ``<stem>.meta.json5`` beside ``output_csv_path``, and
+    prints the exact same JSON5 document to stdout.
     """
-    csv_stream = fetch_csv_bytes(url)
-    source_timestamp = datetime.now(UTC).strftime(CSV_DATETIME_FORMAT)
+    fetched = fetch_csv_bytes(url)
 
     schema_overrides: dict[str, type[pl.DataType]] = {}
     for col in ("orbit", "sounding_id"):
@@ -434,64 +493,54 @@ def process_dataset(
         if col in columns:
             schema_overrides[col] = pl.Float64
     raw_df = pl.read_csv(
-        csv_stream,
+        fetched.stream,
         columns=list(columns),
         schema_overrides=schema_overrides,
     )
 
-    manifest_buf = io.StringIO()
-    tee = _TeeStream(sys.stdout, manifest_buf)
-    with contextlib.redirect_stdout(tee):
-        df = transform_asv_dataset(raw_df)
+    transformed = transform_asv_dataset(raw_df)
+    df = transformed.df
 
-        output_csv_path.parent.mkdir(parents=True, exist_ok=True)
-        df.write_csv(output_csv_path, datetime_format=CSV_DATETIME_FORMAT)
+    output_csv_path.parent.mkdir(parents=True, exist_ok=True)
+    df.write_csv(output_csv_path, datetime_format=CSV_DATETIME_FORMAT)
 
-        total_bytes = output_csv_path.stat().st_size
-        num_rows = len(df)
-        num_cols = len(df.columns)
+    total_bytes = output_csv_path.stat().st_size
+    asv_ids = sorted(df["asv_id"].drop_nulls().unique().to_list())
+    metadata = {
+        "title": "Ingested ASV data",
+        "created_at": datetime.now(UTC).strftime(CSV_DATETIME_FORMAT),
+        "provenance": {
+            "sources": [
+                {
+                    "requested_url": fetched.requested_url,
+                    "resolved_url": fetched.resolved_url,
+                    "downloaded_at_utc": fetched.downloaded_at_utc,
+                    "http_last_modified": fetched.http_last_modified,
+                    "content_type": fetched.content_type,
+                }
+            ]
+        },
+        "manifest": {
+            "output_filename": output_csv_path.name,
+            "file_size": total_bytes,
+            "row_count": len(df),
+            "columns": _build_column_metadata(df),
+            "stats": {
+                "asv_ids": asv_ids,
+                "borrowed_wind_data": transformed.borrowed_wind_data,
+            },
+        },
+    }
 
-        lat_finite = pl.col("latitude").filter(pl.col("latitude").is_finite())
-        lon_finite = pl.col("longitude").filter(pl.col("longitude").is_finite())
-        extent = df.select(
-            lat_min=lat_finite.min(),
-            lat_max=lat_finite.max(),
-            lon_min=lon_finite.min(),
-            lon_max=lon_finite.max(),
-            ts_min=pl.col("timestamp").min(),
-            ts_max=pl.col("timestamp").max(),
-        )
-        lat_min = extent["lat_min"][0]
-        lat_max = extent["lat_max"][0]
-        lon_min = extent["lon_min"][0]
-        lon_max = extent["lon_max"][0]
-        if None not in (lat_min, lat_max, lon_min, lon_max):
-            spatial_extent = f"lat [{lat_min:.4f}, {lat_max:.4f}], lon [{lon_min:.4f}, {lon_max:.4f}]"
-        else:
-            spatial_extent = "unavailable"
-
-        ts_min = extent["ts_min"][0]
-        ts_max = extent["ts_max"][0]
-        if ts_min is not None and ts_max is not None:
-            temporal_extent = f"[{ts_min.strftime(CSV_DATETIME_FORMAT)}, {ts_max.strftime(CSV_DATETIME_FORMAT)}]"
-        else:
-            temporal_extent = "unavailable"
-
-        print("\n" + "=" * 50)
-        print(f"Dataset successfully saved to: {output_csv_path}")
-        print(f"Source Timestamp: {source_timestamp}")
-        print(f"Spatial Extent:   {spatial_extent}")
-        print(f"Temporal Extent:  {temporal_extent}")
-        print(f"Total Rows:       {num_rows:,}")
-        print(f"Total Columns:    {num_cols} ({', '.join(df.columns)})")
-        print(f"File Size:        {total_bytes / (1024 * 1024):.2f} MiB ({total_bytes:,} bytes)")
-        print("=" * 50)
-        print("\nFirst 5 rows:")
-        print(df.head())
-        print("\nSummary Statistics:")
-        print(df.describe())
-
-    manifest_path = output_csv_path.with_name(f"{output_csv_path.stem}-manifest.txt")
-    manifest_path.write_text(manifest_buf.getvalue(), encoding="utf-8")
+    meta_text = json5.dumps(
+        metadata,
+        indent=2,
+        quote_keys=False,
+        allow_nan=True,
+        trailing_commas=False,
+    )
+    meta_path = output_csv_path.with_name(f"{output_csv_path.stem}.meta.json5")
+    meta_path.write_text(f"{meta_text}\n", encoding="utf-8")
+    print(meta_text)
 
     return df

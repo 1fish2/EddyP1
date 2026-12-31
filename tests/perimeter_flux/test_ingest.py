@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Self
 from unittest.mock import patch
 
+import json5
 import numpy as np
 import polars as pl
 import pytest
@@ -21,6 +22,8 @@ from perimeter_flux.geodesy import latlon_to_ecef
 from perimeter_flux.ingest import (
     OUTPUT_COLUMNS,
     TIME_TO_METERS_PER_HOUR,
+    FetchResult,
+    TransformResult,
     compose_dataset_url,
     enrich_wind_metrics,
     find_nearest_spatiotemporal,
@@ -82,8 +85,20 @@ class TestComposeDatasetUrl:
 
 
 class _FakeResponse:
-    def __init__(self, payload: bytes):
+    def __init__(
+        self,
+        payload: bytes,
+        url: str = "https://example.com/data.csv",
+        headers: Mapping[str, str] | None = None,
+    ):
         self._payload = payload
+        self._url = url
+        self.headers = Message()
+        for key, value in (headers or {}).items():
+            self.headers[key] = value
+
+    def geturl(self) -> str:
+        return self._url
 
     def read(self) -> bytes:
         return self._payload
@@ -96,16 +111,35 @@ class _FakeResponse:
 
 
 class TestFetchCsvBytes:
-    """HTTP download, .csv.gz fallback, and gzip decompression checks."""
+    """HTTP download, .csv.gz fallback, provenance capture, and gzip decompression checks."""
 
     def test_fetches_plain_csv(self):
         from perimeter_flux.ingest import fetch_csv_bytes
 
         raw = b"a,b\n1,2\n"
-        with patch("perimeter_flux.ingest.urllib.request.urlopen", return_value=_FakeResponse(raw)) as mock_open:
-            stream = fetch_csv_bytes("https://example.com/data.csv")
-        assert isinstance(stream, io.BytesIO)
-        assert stream.read() == raw
+        fixed_time = datetime(2026, 1, 20, 8, 15, 30, tzinfo=UTC)
+        fake_resp = _FakeResponse(
+            raw,
+            url="https://cdn.example.com/data.csv",
+            headers={
+                "Last-Modified": "Mon, 19 Jan 2026 12:00:00 GMT",
+                "Content-Type": "text/csv; charset=utf-8",
+            },
+        )
+        with (
+            patch("perimeter_flux.ingest.urllib.request.urlopen", return_value=fake_resp) as mock_open,
+            patch("perimeter_flux.ingest.datetime") as mock_datetime,
+        ):
+            mock_datetime.now.return_value = fixed_time
+            result = fetch_csv_bytes("https://example.com/data.csv")
+        assert isinstance(result, FetchResult)
+        assert isinstance(result.stream, io.BytesIO)
+        assert result.stream.read() == raw
+        assert result.requested_url == "https://example.com/data.csv"
+        assert result.resolved_url == "https://cdn.example.com/data.csv"
+        assert result.downloaded_at_utc == "2026-01-20T08:15:30Z"
+        assert result.http_last_modified == "Mon, 19 Jan 2026 12:00:00 GMT"
+        assert result.content_type == "text/csv; charset=utf-8"
         assert mock_open.call_count == 1
 
     def test_decompresses_gzipped_csv_response(self):
@@ -114,8 +148,10 @@ class TestFetchCsvBytes:
         raw = b"a,b\n1,2\n"
         gz = gzip.compress(raw)
         with patch("perimeter_flux.ingest.urllib.request.urlopen", return_value=_FakeResponse(gz)):
-            stream = fetch_csv_bytes("https://example.com/data.csv")
-        assert stream.read() == raw
+            result = fetch_csv_bytes("https://example.com/data.csv")
+        assert result.stream.read() == raw
+        assert result.http_last_modified is None
+        assert result.content_type is None
 
     def test_falls_back_to_csv_gz_on_404(self):
         from perimeter_flux.ingest import fetch_csv_bytes
@@ -135,12 +171,19 @@ class TestFetchCsvBytes:
             seen_urls.append(req.full_url)
             if len(seen_urls) == 1:
                 raise err
-            return _FakeResponse(gz)
+            return _FakeResponse(
+                gz,
+                url="https://example.com/missing.csv.gz",
+                headers={"Content-Type": "application/gzip"},
+            )
 
         with patch("perimeter_flux.ingest.urllib.request.urlopen", side_effect=fake_urlopen):
-            stream = fetch_csv_bytes("https://example.com/missing.csv")
+            result = fetch_csv_bytes("https://example.com/missing.csv")
         assert seen_urls == ["https://example.com/missing.csv", "https://example.com/missing.csv.gz"]
-        assert stream.read() == raw
+        assert result.requested_url == "https://example.com/missing.csv"
+        assert result.resolved_url == "https://example.com/missing.csv.gz"
+        assert result.content_type == "application/gzip"
+        assert result.stream.read() == raw
 
     def test_reraises_non_404_http_error(self):
         from perimeter_flux.ingest import fetch_csv_bytes
@@ -353,12 +396,27 @@ class TestTransformAsvDataset:
                 "v_wind": 4.0,
             },
         ]
-        result = transform_asv_dataset(_make_base_df(rows))
+        transformed = transform_asv_dataset(_make_base_df(rows))
+        assert isinstance(transformed, TransformResult)
+        result = transformed.df
+        borrowed = transformed.borrowed_wind_data
 
         assert tuple(result.columns) == OUTPUT_COLUMNS
         assert result.schema["timestamp"] == pl.Datetime("us", "UTC")
         assert result.schema["asv_id"] == pl.String
         assert result.height == 3
+        assert borrowed["row_count"] == 2
+        assert borrowed["donor_row_count"] == 4
+        assert set(borrowed.keys()) == {
+            "row_count",
+            "donor_row_count",
+            "spatial_distance_max_km",
+            "spatial_distance_median_km",
+            "temporal_distance_max_hr",
+            "temporal_distance_median_hr",
+            "combined_score_max_km",
+            "combined_score_median_km",
+        }
 
         # Sorted by (timestamp, asv_id): asv104 (12:00:30), asv106 (12:00:30), asv105 (14:01:00)
         assert result["asv_id"].to_list() == ["asv104", "asv106", "asv105"]
@@ -380,8 +438,8 @@ class TestTransformAsvDataset:
         out = capsys.readouterr().out
         assert "warning" not in out.lower()
         assert "Borrowed wind for 2 of 3 ASV row(s)" in out
-        assert "|dt| (hr):" in out
         assert "Spatial distance (km):" in out
+        assert "Temporal distance (hr):" in out
         assert "Combined score (km):" in out
         assert "median=" in out and "max=" in out
 
@@ -406,7 +464,7 @@ class TestTransformAsvDataset:
                 "v_wind": None,
             },
         ]
-        result = transform_asv_dataset(_make_base_df(rows))
+        result = transform_asv_dataset(_make_base_df(rows)).df
         out = capsys.readouterr().out
         assert "warning" in out.lower()
         assert "16" in out
@@ -426,7 +484,7 @@ class TestTransformAsvDataset:
                 "v_wind": [2.0, None],
             }
         )
-        result = transform_asv_dataset(df)
+        result = transform_asv_dataset(df).df
         assert result["timestamp"].to_list() == [datetime(2026, 1, 19, 12, 0, 5, tzinfo=UTC)]
         out = capsys.readouterr().out
         assert "warning" not in out.lower()
@@ -483,7 +541,7 @@ class TestTransformAsvDataset:
                 "v_wind": None,
             },
         ]
-        result = transform_asv_dataset(_make_base_df(rows))
+        result = transform_asv_dataset(_make_base_df(rows)).df
         assert (result["u_wind"][0], result["v_wind"][0]) == pytest.approx((-4.0, 5.0))
 
     def test_succeeds_without_donors_when_all_asv_rows_have_finite_winds(self, capsys):
@@ -498,8 +556,10 @@ class TestTransformAsvDataset:
                 "v_wind": -1.0,
             }
         ]
-        result = transform_asv_dataset(_make_base_df(rows))
+        transformed = transform_asv_dataset(_make_base_df(rows))
+        result = transformed.df
         assert (result["u_wind"][0], result["v_wind"][0]) == pytest.approx((3.0, -1.0))
+        assert transformed.borrowed_wind_data == {"row_count": 0, "donor_row_count": 0}
         assert capsys.readouterr().out == ""
 
     def test_raises_when_no_asv_rows_match(self):
@@ -580,13 +640,20 @@ class TestProcessDataset:
             "2026011912050004,asv104-260119,15.91,-97.01,426.5,,,ignored\n"
             "2026011912000004,asv105-260119,15.90,-97.00,426.2,,,ignored\n"
         )
-        stream = io.BytesIO(csv_text.encode("utf-8"))
+        fetch_result = FetchResult(
+            stream=io.BytesIO(csv_text.encode("utf-8")),
+            requested_url="https://example.com/raw.csv",
+            resolved_url="https://example.com/raw.csv.gz",
+            downloaded_at_utc="2026-01-20T08:15:00Z",
+            http_last_modified="Mon, 19 Jan 2026 12:00:00 GMT",
+            content_type="application/gzip",
+        )
         out_path = tmp_path / "nested" / "baja_out.csv"
-        manifest_path = tmp_path / "nested" / "baja_out-manifest.txt"
+        meta_path = tmp_path / "nested" / "baja_out.meta.json5"
         fixed_time = datetime(2026, 1, 20, 8, 15, 30, tzinfo=UTC)
 
         with (
-            patch("perimeter_flux.ingest.fetch_csv_bytes", return_value=stream) as mock_fetch,
+            patch("perimeter_flux.ingest.fetch_csv_bytes", return_value=fetch_result) as mock_fetch,
             patch("perimeter_flux.ingest.datetime") as mock_datetime,
         ):
             mock_datetime.now.return_value = fixed_time
@@ -594,7 +661,7 @@ class TestProcessDataset:
 
         mock_fetch.assert_called_once_with("https://example.com/raw.csv")
         assert out_path.exists()
-        assert manifest_path.exists()
+        assert meta_path.exists()
         assert tuple(df.columns) == OUTPUT_COLUMNS
         assert df["asv_id"].to_list() == ["asv105", "asv104"]
 
@@ -603,22 +670,54 @@ class TestProcessDataset:
         assert raw_lines[1].startswith("2026-01-19T12:00:00Z,asv105,")
         assert "+00:00" not in out_path.read_text(encoding="utf-8")
 
+        meta_text = meta_path.read_text(encoding="utf-8")
         out = capsys.readouterr().out
-        manifest_text = manifest_path.read_text(encoding="utf-8")
-        assert manifest_text == out
-        # Includes transform_asv_dataset() output
-        assert "Borrowed wind for 2 of 2 ASV row(s)" in manifest_text
-        assert "|dt| (hr):" in manifest_text
-        assert "Spatial distance (km):" in manifest_text
-        assert "Combined score (km):" in manifest_text
-        # Includes process_dataset() stats output
-        assert "Source Timestamp: 2026-01-20T08:15:30Z" in manifest_text
-        assert "Spatial Extent:   lat [15.9000, 15.9100], lon [-97.0100, -97.0000]" in manifest_text
-        assert "Temporal Extent:  [2026-01-19T12:00:00Z, 2026-01-19T12:05:00Z]" in manifest_text
-        assert manifest_text.index("Spatial Extent:") < manifest_text.index("Temporal Extent:")
-        assert "Total Rows:       2" in manifest_text
-        assert "First 5 rows:" in manifest_text
-        assert "Summary Statistics:" in manifest_text
+        assert meta_text.strip() in out
+        # Unquoted valid-identifier keys and 2-space indent, no trailing commas
+        assert "\n  title: " in meta_text
+        assert '"title"' not in meta_text
+        assert ",\n}" not in meta_text
+        assert ",\n]" not in meta_text
+
+        meta = json5.loads(meta_text)
+        assert meta["title"] == "Ingested ASV data"
+        assert meta["created_at"] == "2026-01-20T08:15:30Z"
+        assert meta["provenance"]["sources"] == [
+            {
+                "requested_url": "https://example.com/raw.csv",
+                "resolved_url": "https://example.com/raw.csv.gz",
+                "downloaded_at_utc": "2026-01-20T08:15:00Z",
+                "http_last_modified": "Mon, 19 Jan 2026 12:00:00 GMT",
+                "content_type": "application/gzip",
+            }
+        ]
+        manifest = meta["manifest"]
+        assert manifest["output_filename"] == "baja_out.csv"
+        assert manifest["file_size"] == out_path.stat().st_size
+        assert manifest["row_count"] == 2
+        assert list(manifest["columns"].keys()) == list(OUTPUT_COLUMNS)
+        assert manifest["columns"]["timestamp"] == {
+            "dtype": str(df.schema["timestamp"]),
+            "min": "2026-01-19T12:00:00Z",
+            "max": "2026-01-19T12:05:00Z",
+            "count": 2,
+            "null_count": 0,
+        }
+        assert manifest["columns"]["asv_id"] == {
+            "dtype": "String",
+            "min": None,
+            "max": None,
+            "count": 2,
+            "null_count": 0,
+        }
+        assert manifest["columns"]["latitude"]["min"] == pytest.approx(15.90)
+        assert manifest["columns"]["latitude"]["max"] == pytest.approx(15.91)
+        assert manifest["stats"]["asv_ids"] == ["asv104", "asv105"]
+        borrowed = manifest["stats"]["borrowed_wind_data"]
+        assert borrowed["row_count"] == 2
+        assert borrowed["donor_row_count"] == 1
+        assert "spatial_distance_max_km" in borrowed
+        assert "combined_score_median_km" in borrowed
 
         reloaded = pl.read_csv(out_path, try_parse_dates=True)
         assert reloaded.schema["timestamp"] == pl.Datetime("us", "UTC")
@@ -627,3 +726,35 @@ class TestProcessDataset:
         assert reloaded["co2_1"].to_list() == pytest.approx(df["co2_1"].to_list())
         assert reloaded["u_wind"].to_list() == pytest.approx([2.5, 2.5])
         assert reloaded["v_wind"].to_list() == pytest.approx([-1.5, -1.5])
+
+    def test_meta_json5_preserves_nan_and_infinities(self, tmp_path: Path):
+        csv_text = (
+            "sounding_id,orbit,latitude,longitude,xco2,u_wind,v_wind\n"
+            "2026011912000004,asv104-260119,15.90,-97.00,nan,1.0,2.0\n"
+            "2026011912010004,asv104-260119,inf,-inf,nan,1.0,2.0\n"
+        )
+        fetch_result = FetchResult(
+            stream=io.BytesIO(csv_text.encode("utf-8")),
+            requested_url="https://example.com/raw.csv",
+            resolved_url="https://example.com/raw.csv",
+            downloaded_at_utc="2026-01-20T08:15:00Z",
+            http_last_modified=None,
+            content_type=None,
+        )
+        out_path = tmp_path / "special.csv"
+        meta_path = tmp_path / "special.meta.json5"
+
+        with patch("perimeter_flux.ingest.fetch_csv_bytes", return_value=fetch_result):
+            process_dataset(url="https://example.com/raw.csv", output_csv_path=out_path)
+
+        meta_text = meta_path.read_text(encoding="utf-8")
+        assert "Infinity" in meta_text
+        assert "-Infinity" in meta_text
+        assert "NaN" in meta_text
+
+        meta = json5.loads(meta_text)
+        cols = meta["manifest"]["columns"]
+        assert math.isinf(cols["latitude"]["max"]) and cols["latitude"]["max"] > 0
+        assert math.isinf(cols["longitude"]["min"]) and cols["longitude"]["min"] < 0
+        assert math.isnan(cols["co2_1"]["min"]) or math.isnan(cols["co2_1"]["max"])
+        assert meta["manifest"]["stats"]["borrowed_wind_data"] == {"row_count": 0, "donor_row_count": 0}
