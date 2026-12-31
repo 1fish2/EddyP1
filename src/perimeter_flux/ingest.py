@@ -8,15 +8,19 @@ row under the mixed L2-spatial + L1-temporal metric, and writes a sorted CSV fil
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import io
 import math
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import TextIO
 
 import numpy as np
 import polars as pl
@@ -391,13 +395,37 @@ def transform_asv_dataset(
     )
 
 
+class _TeeStream:
+    """Write text identically to both a primary stream and an in-memory buffer."""
+
+    def __init__(self, primary: TextIO, buffer: io.StringIO) -> None:
+        self._primary = primary
+        self._buffer = buffer
+
+    def write(self, data: str) -> int:
+        self._buffer.write(data)
+        return self._primary.write(data)
+
+    def flush(self) -> None:
+        self._buffer.flush()
+        self._primary.flush()
+
+
 def process_dataset(
     url: str,
     output_csv_path: Path,
     columns: Sequence[str] = SELECTED_COLUMNS,
 ) -> pl.DataFrame:
-    """Download the dataset once, transform ASV rows, save to CSV, and return the result."""
+    """Download the dataset once, transform ASV rows, save CSV and manifest, and return the result.
+
+    Copies all stdout output emitted by ``transform_asv_dataset()`` and ``process_dataset()``
+    (including the UTC source download completion timestamp, ASV spatial extent, and temporal
+    extent) to a manifest file beside ``output_csv_path`` with ``.csv`` replaced by
+    ``-manifest.txt``.
+    """
     csv_stream = fetch_csv_bytes(url)
+    source_timestamp = datetime.now(UTC).strftime(CSV_DATETIME_FORMAT)
+
     schema_overrides: dict[str, type[pl.DataType]] = {}
     for col in ("orbit", "sounding_id"):
         if col in columns:
@@ -411,24 +439,59 @@ def process_dataset(
         schema_overrides=schema_overrides,
     )
 
-    df = transform_asv_dataset(raw_df)
+    manifest_buf = io.StringIO()
+    tee = _TeeStream(sys.stdout, manifest_buf)
+    with contextlib.redirect_stdout(tee):
+        df = transform_asv_dataset(raw_df)
 
-    output_csv_path.parent.mkdir(parents=True, exist_ok=True)
-    df.write_csv(output_csv_path, datetime_format=CSV_DATETIME_FORMAT)
+        output_csv_path.parent.mkdir(parents=True, exist_ok=True)
+        df.write_csv(output_csv_path, datetime_format=CSV_DATETIME_FORMAT)
 
-    total_bytes = output_csv_path.stat().st_size
-    num_rows = len(df)
-    num_cols = len(df.columns)
+        total_bytes = output_csv_path.stat().st_size
+        num_rows = len(df)
+        num_cols = len(df.columns)
 
-    print("\n" + "=" * 50)
-    print(f"Dataset successfully saved to: {output_csv_path}")
-    print(f"Total Rows:     {num_rows:,}")
-    print(f"Total Columns:  {num_cols} ({', '.join(df.columns)})")
-    print(f"File Size:      {total_bytes / (1024 * 1024):.2f} MiB ({total_bytes:,} bytes)")
-    print("=" * 50)
-    print("\nFirst 5 rows:")
-    print(df.head())
-    print("\nSummary Statistics:")
-    print(df.describe())
+        lat_finite = pl.col("latitude").filter(pl.col("latitude").is_finite())
+        lon_finite = pl.col("longitude").filter(pl.col("longitude").is_finite())
+        extent = df.select(
+            lat_min=lat_finite.min(),
+            lat_max=lat_finite.max(),
+            lon_min=lon_finite.min(),
+            lon_max=lon_finite.max(),
+            ts_min=pl.col("timestamp").min(),
+            ts_max=pl.col("timestamp").max(),
+        )
+        lat_min = extent["lat_min"][0]
+        lat_max = extent["lat_max"][0]
+        lon_min = extent["lon_min"][0]
+        lon_max = extent["lon_max"][0]
+        if None not in (lat_min, lat_max, lon_min, lon_max):
+            spatial_extent = f"lat [{lat_min:.4f}, {lat_max:.4f}], lon [{lon_min:.4f}, {lon_max:.4f}]"
+        else:
+            spatial_extent = "unavailable"
+
+        ts_min = extent["ts_min"][0]
+        ts_max = extent["ts_max"][0]
+        if ts_min is not None and ts_max is not None:
+            temporal_extent = f"[{ts_min.strftime(CSV_DATETIME_FORMAT)}, {ts_max.strftime(CSV_DATETIME_FORMAT)}]"
+        else:
+            temporal_extent = "unavailable"
+
+        print("\n" + "=" * 50)
+        print(f"Dataset successfully saved to: {output_csv_path}")
+        print(f"Source Timestamp: {source_timestamp}")
+        print(f"Spatial Extent:   {spatial_extent}")
+        print(f"Temporal Extent:  {temporal_extent}")
+        print(f"Total Rows:       {num_rows:,}")
+        print(f"Total Columns:    {num_cols} ({', '.join(df.columns)})")
+        print(f"File Size:        {total_bytes / (1024 * 1024):.2f} MiB ({total_bytes:,} bytes)")
+        print("=" * 50)
+        print("\nFirst 5 rows:")
+        print(df.head())
+        print("\nSummary Statistics:")
+        print(df.describe())
+
+    manifest_path = output_csv_path.with_name(f"{output_csv_path.stem}-manifest.txt")
+    manifest_path.write_text(manifest_buf.getvalue(), encoding="utf-8")
 
     return df

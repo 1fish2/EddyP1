@@ -573,7 +573,7 @@ class TestTransformAsvDataset:
 class TestProcessDataset:
     """End-to-end ingestion test with mocked download stream and CSV round-trip."""
 
-    def test_downloads_once_transforms_writes_concise_utc_csv_and_round_trips(self, tmp_path: Path):
+    def test_downloads_once_transforms_writes_concise_utc_csv_and_round_trips(self, tmp_path: Path, capsys):
         csv_text = (
             "sounding_id,orbit,latitude,longitude,xco2,u_wind,v_wind,extra\n"
             "2026011912000001,61170,15.9,-97.0,425.0,2.5,-1.5,ignored\n"
@@ -582,12 +582,19 @@ class TestProcessDataset:
         )
         stream = io.BytesIO(csv_text.encode("utf-8"))
         out_path = tmp_path / "nested" / "baja_out.csv"
+        manifest_path = tmp_path / "nested" / "baja_out-manifest.txt"
+        fixed_time = datetime(2026, 1, 20, 8, 15, 30, tzinfo=UTC)
 
-        with patch("perimeter_flux.ingest.fetch_csv_bytes", return_value=stream) as mock_fetch:
+        with (
+            patch("perimeter_flux.ingest.fetch_csv_bytes", return_value=stream) as mock_fetch,
+            patch("perimeter_flux.ingest.datetime") as mock_datetime,
+        ):
+            mock_datetime.now.return_value = fixed_time
             df = process_dataset(url="https://example.com/raw.csv", output_csv_path=out_path)
 
         mock_fetch.assert_called_once_with("https://example.com/raw.csv")
         assert out_path.exists()
+        assert manifest_path.exists()
         assert tuple(df.columns) == OUTPUT_COLUMNS
         assert df["asv_id"].to_list() == ["asv105", "asv104"]
 
@@ -595,6 +602,23 @@ class TestProcessDataset:
         assert raw_lines[0] == ",".join(OUTPUT_COLUMNS)
         assert raw_lines[1].startswith("2026-01-19T12:00:00Z,asv105,")
         assert "+00:00" not in out_path.read_text(encoding="utf-8")
+
+        out = capsys.readouterr().out
+        manifest_text = manifest_path.read_text(encoding="utf-8")
+        assert manifest_text == out
+        # Includes transform_asv_dataset() output
+        assert "Borrowed wind for 2 of 2 ASV row(s)" in manifest_text
+        assert "|dt| (hr):" in manifest_text
+        assert "Spatial distance (km):" in manifest_text
+        assert "Combined score (km):" in manifest_text
+        # Includes process_dataset() stats output
+        assert "Source Timestamp: 2026-01-20T08:15:30Z" in manifest_text
+        assert "Spatial Extent:   lat [15.9000, 15.9100], lon [-97.0100, -97.0000]" in manifest_text
+        assert "Temporal Extent:  [2026-01-19T12:00:00Z, 2026-01-19T12:05:00Z]" in manifest_text
+        assert manifest_text.index("Spatial Extent:") < manifest_text.index("Temporal Extent:")
+        assert "Total Rows:       2" in manifest_text
+        assert "First 5 rows:" in manifest_text
+        assert "Summary Statistics:" in manifest_text
 
         reloaded = pl.read_csv(out_path, try_parse_dates=True)
         assert reloaded.schema["timestamp"] == pl.Datetime("us", "UTC")
