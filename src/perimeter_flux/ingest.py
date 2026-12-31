@@ -32,14 +32,16 @@ from perimeter_flux.geodesy import latlon_to_ecef
 BASE_DATA_URL = "https://oco.carbonviews.org/data"
 
 # Primary columns read from the source CSV
+# TODO: Double-check (u, v) wind direction and units. Oceanographic convention,
+#  wind-flow, u > 0 = blowing toward the east; v > 0 = blowing toward the north.
 SELECTED_COLUMNS: tuple[str, ...] = (
-    "sounding_id",
-    "orbit",
+    "sounding_id",  # YYYYmmddHHMMSSff in UTC; satellites have ff fraction; ASVs have ff=04.
+    "orbit",        # satellite orbit or ASV ID + short date, e.g. "asv104-260227"
     "latitude",
     "longitude",
-    "xco2",
-    "u_wind",
-    "v_wind",
+    "xco2",         # ASV xCO2 or satellite XCO2
+    "u_wind",       # eastward wind flow in m/s, period-averaged, horizontal, earth-frame
+    "v_wind",       # northward wind flow in m/s
 )
 
 # Output schema column order matching perimeter_flux.resample expectations
