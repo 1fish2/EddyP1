@@ -7,6 +7,7 @@ ErrorBar severity scale defined in ``doc/acpf_math.md`` (Sections 2 and 6.3).
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import StrEnum
@@ -21,6 +22,7 @@ import polars as pl
 # τ_transit   : maximum Lagrangian parcel transit time cutoff (default 36 hr)
 DEFAULT_TIME_INTERVAL: timedelta = timedelta(hours=1)
 DEFAULT_MAX_INTERP_GAP: timedelta = 3 * DEFAULT_TIME_INTERVAL
+DEFAULT_MET_MAX_INTERP_GAP: timedelta = timedelta(hours=12)
 DEFAULT_MAX_TRANSIT_TIME: timedelta = timedelta(hours=36)
 DEFAULT_STREAMTUBE_QUAD_ORDER: int = 4
 
@@ -52,6 +54,7 @@ STANDARD_GRAVITY: float = 9.80665
 KG_PER_S_TO_T_PER_HR: float = 3.6
 DEFAULT_T_AIR_K: float = 293.15
 DEFAULT_P_ATM_PA: float = 101_325.0
+DEFAULT_MBLH_M: float = 700.0
 
 # ---------------------------------------------------------------------------
 # Numerical Guards & Default QA Thresholds (doc/acpf_math.md Section 2.5)
@@ -76,6 +79,8 @@ DEFAULT_MAX_WIND_SPEED_REL_CHANGE: float = 0.35
 DEFAULT_MAX_MBLH_REL_CHANGE: float = 0.25
 DEFAULT_DIAMOND_OFFSET_RATIO: float = 0.5
 DEFAULT_MAX_EXTRAPOLATED_WIND_ANGLE_DEG: float = 45.0
+DEFAULT_ROVER_ASV_ID: str = "none"
+DEFAULT_RENDEZVOUS_MAX_DISTANCE_M: float = 20_000.0
 
 # Prefix marking Stage 2 extrapolated diamond pseudo-ASV identifiers (e.g., "*Oshen1-Oshen2")
 PSEUDO_ASV_PREFIX: str = "*"
@@ -84,6 +89,50 @@ PSEUDO_ASV_PREFIX: str = "*"
 def is_pseudo_asv_id(asv_id: str) -> bool:
     """Return True iff ``asv_id`` carries the reserved pseudo-ASV prefix ``"*"``."""
     return asv_id.startswith(PSEUDO_ASV_PREFIX)
+
+
+def resolve_rover_asv_id(asv_ids: Sequence[str], rover_asv_id: str) -> str | None:
+    """Resolve the configured full-time rover ASV identifier against real ``asv_ids``.
+
+    Deduplicates and sorts real identifiers (excluding ``"*"`` pseudo-ASVs).
+    - ``"none"``: returns ``None``.
+    - ``"auto"``: requires >= 2 real ASVs; returns ``None`` for 2 ASVs, or the
+      alphabetically last real ID for >= 3 ASVs.
+    - ``"last"``: requires >= 3 real ASVs (leaving >= 2 station-keepers); returns
+      the alphabetically last real ID.
+    - Explicit ID: must be non-empty, non-pseudo, present in ``asv_ids``, and
+      leave >= 2 station-keepers (>= 3 real ASVs).
+    """
+    if not isinstance(rover_asv_id, str):
+        raise TypeError(f"rover_asv_id must be a str, got {type(rover_asv_id).__name__}.")
+    if not rover_asv_id.strip():
+        raise ValueError(f"rover_asv_id must be a non-empty string, got {rover_asv_id!r}.")
+    if is_pseudo_asv_id(rover_asv_id):
+        raise ValueError(f"rover_asv_id cannot use reserved pseudo-ASV prefix {PSEUDO_ASV_PREFIX!r}: {rover_asv_id!r}.")
+
+    if rover_asv_id == "none":
+        return None
+
+    unique_ids = sorted({str(aid) for aid in asv_ids if not is_pseudo_asv_id(str(aid))})
+    if rover_asv_id == "auto":
+        if len(unique_ids) < 2:
+            raise ValueError(
+                f"rover_asv_id={rover_asv_id!r} requires at least 2 real ASVs, got {len(unique_ids)}: {unique_ids}."
+            )
+        return None if len(unique_ids) == 2 else unique_ids[-1]
+
+    if len(unique_ids) < 3:
+        raise ValueError(
+            f"rover_asv_id={rover_asv_id!r} requires at least 3 real ASVs "
+            f"(to leave at least 2 station-keepers), got {len(unique_ids)}: {unique_ids}."
+        )
+
+    if rover_asv_id == "last":
+        return unique_ids[-1]
+
+    if rover_asv_id not in unique_ids:
+        raise ValueError(f"rover_asv_id={rover_asv_id!r} not found in available real ASVs: {unique_ids}.")
+    return rover_asv_id
 
 
 class InterpolationMethod(StrEnum):
@@ -187,6 +236,7 @@ class ACPFConfig:
 
     time_interval: timedelta = DEFAULT_TIME_INTERVAL
     max_interp_gap: timedelta = DEFAULT_MAX_INTERP_GAP
+    met_max_interp_gap: timedelta = DEFAULT_MET_MAX_INTERP_GAP
     interpolation_method: InterpolationMethod = InterpolationMethod.LINEAR
     wind_mode: WindMode = WindMode.UNIFORM_MEAN
     flux_method: FluxMethod = FluxMethod.WIND_TRAVEL_TIME
@@ -203,6 +253,9 @@ class ACPFConfig:
     max_extrapolated_wind_angle_deg: float = DEFAULT_MAX_EXTRAPOLATED_WIND_ANGLE_DEG
     default_t_air_k: float = DEFAULT_T_AIR_K
     default_p_atm_pa: float = DEFAULT_P_ATM_PA
+    default_mblh_m: float = DEFAULT_MBLH_M
+    rover_asv_id: str = DEFAULT_ROVER_ASV_ID
+    rendezvous_max_distance_m: float = DEFAULT_RENDEZVOUS_MAX_DISTANCE_M
 
     def __post_init__(self) -> None:
         if not isinstance(self.time_interval, timedelta):
@@ -214,6 +267,11 @@ class ACPFConfig:
             raise TypeError(f"max_interp_gap must be a timedelta, got {type(self.max_interp_gap).__name__}.")
         if self.max_interp_gap <= timedelta(0):
             raise ValueError(f"max_interp_gap must be > 0, got {self.max_interp_gap!r}.")
+
+        if not isinstance(self.met_max_interp_gap, timedelta):
+            raise TypeError(f"met_max_interp_gap must be a timedelta, got {type(self.met_max_interp_gap).__name__}.")
+        if self.met_max_interp_gap <= timedelta(0):
+            raise ValueError(f"met_max_interp_gap must be > 0, got {self.met_max_interp_gap!r}.")
 
         if not isinstance(self.interpolation_method, InterpolationMethod):
             raise TypeError(
@@ -280,3 +338,14 @@ class ACPFConfig:
         )
         _validate_positive_finite("default_t_air_k", self.default_t_air_k)
         _validate_positive_finite("default_p_atm_pa", self.default_p_atm_pa)
+        _validate_positive_finite("default_mblh_m", self.default_mblh_m)
+        _validate_positive_finite("rendezvous_max_distance_m", self.rendezvous_max_distance_m)
+
+        if not isinstance(self.rover_asv_id, str):
+            raise TypeError(f"rover_asv_id must be a str, got {type(self.rover_asv_id).__name__}.")
+        if not self.rover_asv_id.strip():
+            raise ValueError(f"rover_asv_id must be a non-empty string, got {self.rover_asv_id!r}.")
+        if is_pseudo_asv_id(self.rover_asv_id):
+            raise ValueError(
+                f"rover_asv_id cannot use reserved pseudo-ASV prefix {PSEUDO_ASV_PREFIX!r}: {self.rover_asv_id!r}."
+            )

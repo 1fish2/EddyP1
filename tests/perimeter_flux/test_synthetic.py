@@ -26,19 +26,19 @@ from perimeter_flux.synthetic import (
     CAROUSEL_ENV_MODES,
     CAROUSEL_POS_MODES,
     DEFAULT_CAROUSEL_SENSOR_DRIFT,
+    DEFAULT_ROVER_4ASV_SENSOR_DRIFT,
+    ROVER_BENCHMARK_MODES,
     SCENARIO_NAMES,
-    SHUTTLE_POS_MODES,
     ScenarioMetadata,
     SensorBiasDrift,
     benchmark_table_config,
-    calibrate_relay_rendezvous_co2,
     generate_carousel_case,
+    generate_rover_benchmark_case,
     generate_scenario,
-    generate_shuttle_rover_case,
     print_benchmark_metrics,
     print_bias_benchmark_metrics,
     run_carousel_bias_benchmark,
-    run_shuttle_rover_bias_benchmark,
+    run_rover_rendezvous_bias_benchmark,
 )
 
 EXPECTED_ASV_COLUMNS = {
@@ -70,6 +70,7 @@ class TestSyntheticRegistryAndSchemas:
             "combined_showcase",
             "multiday_ship_upwind",
             "multiday_ship_interior",
+            "rover_rendezvous",
         }
 
     @pytest.mark.parametrize("scenario_name", SCENARIO_NAMES)
@@ -99,6 +100,8 @@ class TestSyntheticRegistryAndSchemas:
             expected_count = 2
         elif scenario_name == "three_asv_single_sensor":
             expected_count = 3
+        elif scenario_name == "rover_rendezvous":
+            expected_count = 4
         elif scenario_name == "sharp_front_7asv":
             expected_count = 7
         else:
@@ -654,9 +657,10 @@ class TestCarouselBiasBenchmark:
         assert "p1_static" in out_bias
         assert "p2_step120" in out_bias
         assert "p3_cont360" in out_bias
-        assert "s1_raw_vtack" in out_bias
-        assert "s2_cal_vtack" in out_bias
-        assert "s3_cal_pair" in out_bias
+        assert "r1_raw_3asv" in out_bias
+        assert "r2_cal_3asv" in out_bias
+        assert "r3_raw_4asv" in out_bias
+        assert "r4_cal_4asv" in out_bias
         assert "…" not in out_bias
         assert "holds-only" in out_bias.lower()
         assert "wtt_lag_visible" in out_bias
@@ -667,7 +671,7 @@ class TestCarouselBiasBenchmark:
         assert "multiday_ship_interior" in out_bench
 
 
-EXPECTED_SHUTTLE_BENCHMARK_SCHEMA = pl.Schema(
+EXPECTED_ROVER_BENCHMARK_SCHEMA = pl.Schema(
     {
         "env": pl.String,
         "bias": pl.String,
@@ -678,23 +682,39 @@ EXPECTED_SHUTTLE_BENCHMARK_SCHEMA = pl.Schema(
         "rmse_vs_p1_ratio": pl.Float64,
         "rmse_vs_p2_ratio": pl.Float64,
         "valid_hours": pl.Int64,
+        "n_rendezvous": pl.Int64,
         "hull_3asv_hours": pl.Int64,
         "diamond_2asv_hours": pl.Int64,
     }
 )
 
 
-class TestShuttleRoverBiasBenchmark:
-    """Verify the 3-ASV Hybrid Shuttle-Rover Relay-Swap benchmark, calibration, and carousel comparison."""
+class TestRoverRendezvousBiasBenchmark:
+    """Verify the no-swap 3-ASV & 4-ASV Rover Rendezvous benchmark and scenario."""
+
+    def test_rover_rendezvous_scenario_auto_mode_and_offset(self):
+        asv_df, met_df, meta = generate_scenario("rover_rendezvous")
+        res = compute_acpf(asv_df, met_df, config=ACPFConfig(rover_asv_id="auto"))
+        assert res.rover_asv_id == "Oshen4"
+        assert res.hourly.height == meta.n_hours
+        assert set(res.hourly["error_bar"].to_list()) == {ErrorBar.STABLE.value}
+        assert (res.hourly["n_asvs_total"] == 3).all()
+        assert (res.hourly["n_asvs_hull"] == 3).all()
+        assert res.aligned_asvs.filter(pl.col("is_rover"))["asv_id"].unique().to_list() == ["Oshen4"]
+        assert res.rendezvous.height >= 2
+        # Rover carries a +0.6 ppm static offset, so station_keeper - rover is negative near -0.6 ppm
+        mean_diff = float(np.mean(res.rendezvous["mean_co2_diff_ppm"].to_numpy()))
+        assert -1.5 < mean_diff < -0.1
 
     def test_modes_schema_and_determinism(self):
-        assert SHUTTLE_POS_MODES == ("s1_raw_vtack", "s2_cal_vtack", "s3_cal_pair")
+        assert ROVER_BENCHMARK_MODES == ("r1_raw_3asv", "r2_cal_3asv", "r3_raw_4asv", "r4_cal_4asv")
+        assert len(DEFAULT_ROVER_4ASV_SENSOR_DRIFT) == 4
 
         for env_mode in CAROUSEL_ENV_MODES:
             for bias_mode in CAROUSEL_BIAS_MODES:
-                for pos_mode in SHUTTLE_POS_MODES:
-                    asv1, met1, meta1 = generate_shuttle_rover_case(env_mode, bias_mode, pos_mode)
-                    asv2, met2, meta2 = generate_shuttle_rover_case(env_mode, bias_mode, pos_mode)
+                for rover_mode in ROVER_BENCHMARK_MODES:
+                    asv1, met1, meta1 = generate_rover_benchmark_case(env_mode, bias_mode, rover_mode)
+                    asv2, met2, meta2 = generate_rover_benchmark_case(env_mode, bias_mode, rover_mode)
                     assert meta1 == meta2
                     assert asv1.equals(asv2)
                     assert met1.equals(met2)
@@ -702,106 +722,61 @@ class TestShuttleRoverBiasBenchmark:
                     assert meta1.ground_truth_hourly.columns == ["period_start", "expected_cdrr_tco2_km2_hr"]
                     for col, dtype in EXPECTED_ASV_COLUMNS.items():
                         assert asv1.schema[col] == dtype
-                    assert sorted(asv1["asv_id"].unique().to_list()) == ["Oshen1", "Oshen2", "Oshen3"]
+                    expected_n = 3 if "3asv" in rover_mode else 4
+                    assert sorted(asv1["asv_id"].unique().to_list()) == [f"Oshen{i}" for i in range(1, expected_n + 1)]
                     assert asv1["co2_2"].is_null().all()
-                    assert meta1.n_hours == 288  # 6 * (36 + 12)
+                    assert meta1.n_hours == 288
                     assert met1.height == 288
-                    expected_rows = 2 * 289 if pos_mode == "s3_cal_pair" else 3 * 289
-                    assert asv1.height == expected_rows
+                    assert asv1.height == expected_n * 289
 
-    def test_kinematics_downwind_diamond_and_upwind_vtack_hull(self):
-        asv_df, met_df, _ = generate_shuttle_rover_case("e1_steady", "b1_clean", "s1_raw_vtack")
-        res = compute_acpf(
-            asv_df,
-            met_df,
-            config=ACPFConfig(flux_method=FluxMethod.WIND_TRAVEL_TIME, startup_backfill_window=None),
-        )
-        bars = res.hourly["error_bar"].to_list()
-        # Downwind legs & endpoint swaps trigger 2-ASV diamond extrapolation; bowed upwind legs form 3-ASV hulls
-        n_stable = sum(b == ErrorBar.STABLE.value for b in bars)
-        n_diamond = sum(b == ErrorBar.TWO_ASV_EXTRAPOLATED.value for b in bars)
-        assert n_stable > 60
-        assert n_diamond > 120
-        assert n_stable + n_diamond == res.hourly.height
-        # Peak compactness on V-tack upwind legs exceeds 0.35
-        stable_comp = res.hourly.filter(pl.col("error_bar") == ErrorBar.STABLE.value)["hull_compactness"].to_numpy()
-        assert float(np.max(stable_comp)) > 0.35
+    def test_rover_benchmark_quantifies_rmse_vs_carousel(self):
+        df = run_rover_rendezvous_bias_benchmark()
+        assert df.height == 16
+        assert df.schema == EXPECTED_ROVER_BENCHMARK_SCHEMA
 
-    def test_relay_calibration_recovers_relative_biases_and_drifts(self):
-        asv_raw, _, _ = generate_shuttle_rover_case("e1_steady", "b2_bias_drift", "s1_raw_vtack")
-        asv_cal, est_drifts = calibrate_relay_rendezvous_co2(asv_raw)
+        for env_mode in CAROUSEL_ENV_MODES:
+            sub = df.filter((pl.col("env") == env_mode) & (pl.col("bias") == "b2_bias_drift"))
+            r1 = sub.filter(pl.col("pos") == "r1_raw_3asv")
+            r2 = sub.filter(pl.col("pos") == "r2_cal_3asv")
+            r3 = sub.filter(pl.col("pos") == "r3_raw_4asv")
+            r4 = sub.filter(pl.col("pos") == "r4_cal_4asv")
 
-        mean_b0 = sum(d.static_bias_ppm for d in DEFAULT_CAROUSEL_SENSOR_DRIFT) / 3.0
-        mean_bd = sum(d.linear_drift_ppm_day for d in DEFAULT_CAROUSEL_SENSOR_DRIFT) / 3.0
-        for idx, true_d in enumerate(DEFAULT_CAROUSEL_SENSOR_DRIFT):
-            est = est_drifts[f"Oshen{idx + 1}"]
-            assert math.isclose(est.static_bias_ppm, true_d.static_bias_ppm - mean_b0, abs_tol=1e-5)
-            assert math.isclose(est.linear_drift_ppm_day, true_d.linear_drift_ppm_day - mean_bd, abs_tol=1e-5)
+            # Constant-geometry hull counts (zero hull-switching transients)
+            assert int(r2["diamond_2asv_hours"][0]) == 288
+            assert int(r2["hull_3asv_hours"][0]) == 0
+            assert int(r4["hull_3asv_hours"][0]) == 288
+            assert int(r4["diamond_2asv_hours"][0]) == 0
+            assert int(r2["n_rendezvous"][0]) >= 4
+            assert int(r4["n_rendezvous"][0]) >= 6
 
-        # Calibrated CO2 matches b1_clean + pure fleet-mean common-mode drift
-        asv_clean, _, _ = generate_shuttle_rover_case("e1_steady", "b1_clean", "s1_raw_vtack")
-        joined = asv_cal.join(
-            asv_clean.select(["asv_id", "timestamp", pl.col("co2_1").alias("c_clean")]), on=["asv_id", "timestamp"]
-        )
-        t0 = joined["timestamp"].min()
-        t_days = (joined["timestamp"] - t0).dt.total_seconds().to_numpy() / 86_400.0
-        expected_common = mean_b0 + mean_bd * t_days
-        diff = joined["co2_1"].to_numpy() - joined["c_clean"].to_numpy()
-        np.testing.assert_allclose(diff, expected_common, atol=1e-4)
+            # Calibrated rover modes strongly reduce RMSE relative to raw and carousel p1_static
+            assert float(r2["areal_rmse_tco2_km2_hr"][0]) < float(r1["areal_rmse_tco2_km2_hr"][0])
+            assert float(r4["areal_rmse_tco2_km2_hr"][0]) < float(r3["areal_rmse_tco2_km2_hr"][0])
+            if env_mode == "e1_steady":
+                assert float(r2["rmse_vs_p1_ratio"][0]) < 0.25
+                assert float(r4["rmse_vs_p1_ratio"][0]) < 0.25
+            else:
+                assert float(r2["rmse_vs_p1_ratio"][0]) < 1.0
+                assert float(r4["rmse_vs_p1_ratio"][0]) < 1.0
 
     @pytest.mark.parametrize(
         "call",
         [
-            lambda: generate_shuttle_rover_case("bad_env", "b1_clean", "s1_raw_vtack"),
-            lambda: generate_shuttle_rover_case("e1_steady", "bad_bias", "s1_raw_vtack"),
-            lambda: generate_shuttle_rover_case("e1_steady", "b1_clean", "bad_pos"),
-            lambda: generate_shuttle_rover_case("e1_steady", "b1_clean", "s1_raw_vtack", leg_hours=0),
-            lambda: generate_shuttle_rover_case("e1_steady", "b1_clean", "s1_raw_vtack", swap_hours=0),
-            lambda: generate_shuttle_rover_case("e1_steady", "b1_clean", "s1_raw_vtack", n_swaps=0),
-            lambda: generate_shuttle_rover_case("e1_steady", "b1_clean", "s1_raw_vtack", tack_offset_ratio=-0.1),
-            lambda: generate_shuttle_rover_case(
+            lambda: generate_rover_benchmark_case("bad_env", "b1_clean", "r1_raw_3asv"),
+            lambda: generate_rover_benchmark_case("e1_steady", "bad_bias", "r1_raw_3asv"),
+            lambda: generate_rover_benchmark_case("e1_steady", "b1_clean", "bad_mode"),
+            lambda: generate_rover_benchmark_case("e1_steady", "b1_clean", "r1_raw_3asv", leg_hours=0),
+            lambda: generate_rover_benchmark_case("e1_steady", "b1_clean", "r1_raw_3asv", swap_hours=0),
+            lambda: generate_rover_benchmark_case("e1_steady", "b1_clean", "r1_raw_3asv", n_legs=0),
+            lambda: generate_rover_benchmark_case("e1_steady", "b1_clean", "r1_raw_3asv", tack_offset_ratio=-0.1),
+            lambda: generate_rover_benchmark_case(
                 "e1_steady",
                 "b1_clean",
-                "s1_raw_vtack",
-                sensor_drifts=(SensorBiasDrift(0.0, 0.0),),  # ty: ignore[invalid-argument-type]
-            ),
-            lambda: generate_shuttle_rover_case(
-                "e1_steady", "b1_clean", "s1_raw_vtack", vertices=ACAPULCO_EDDY_VERTICES[:2]
+                "r1_raw_3asv",
+                vertices=ACAPULCO_EDDY_VERTICES[:2],
             ),
         ],
     )
     def test_invalid_parameters_raise_value_error(self, call):
         with pytest.raises(ValueError):
             call()
-
-    def test_shuttle_benchmark_quantifies_rmse_vs_carousel(self):
-        df = run_shuttle_rover_bias_benchmark()
-        assert df.height == 12
-        assert df.schema == EXPECTED_SHUTTLE_BENCHMARK_SCHEMA
-
-        # Under e1_steady + b2_bias_drift:
-        # 1) Raw 6-swap shuttle-rover reduces RMSE vs static p1
-        # 2) Relay-calibrated mixed 3-ASV stream (s2_cal_vtack) improves further over p1 & p2 despite
-        #    diamond <-> sliver hull transitions at V-tack leg boundaries
-        # 3) Relay-calibrated 2-ASV station-pair stream (s3_cal_pair) eliminates hull-switch transients
-        #    and beats both p1_static and p2_step120 carousel RMSE by > 20x
-        row_raw = df.filter(
-            (pl.col("env") == "e1_steady") & (pl.col("bias") == "b2_bias_drift") & (pl.col("pos") == "s1_raw_vtack")
-        )
-        row_cal = df.filter(
-            (pl.col("env") == "e1_steady") & (pl.col("bias") == "b2_bias_drift") & (pl.col("pos") == "s2_cal_vtack")
-        )
-        row_pair = df.filter(
-            (pl.col("env") == "e1_steady") & (pl.col("bias") == "b2_bias_drift") & (pl.col("pos") == "s3_cal_pair")
-        )
-        assert float(row_raw["rmse_vs_p1_ratio"][0]) < 1.0
-        assert float(row_cal["rmse_vs_p1_ratio"][0]) < 0.65
-        assert float(row_cal["rmse_vs_p2_ratio"][0]) < 0.65
-        assert float(row_pair["rmse_vs_p1_ratio"][0]) < 0.05
-        assert float(row_pair["rmse_vs_p2_ratio"][0]) < 0.05
-        assert abs(float(row_pair["cdr_err_pct"][0])) < 2.0
-        assert int(row_cal["hull_3asv_hours"][0]) > 60
-        assert int(row_cal["diamond_2asv_hours"][0]) > 120
-        assert int(row_pair["hull_3asv_hours"][0]) == 0
-        # 288 hr minus up to 6 single-hour role-handoff boundary transitions
-        assert int(row_pair["diamond_2asv_hours"][0]) >= 275

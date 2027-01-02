@@ -29,9 +29,14 @@ from perimeter_flux.config import (
 )
 from perimeter_flux.flux import co2_mass_per_ppm_kg_m3, effective_mblh_m
 from perimeter_flux.geodesy import (
-    latlon_to_ecef,
     local_en_to_latlon,
     project_latlon_to_local_en,
+)
+from perimeter_flux.rendezvous import (
+    SensorBiasDrift,
+    apply_rover_bias_drifts,
+    detect_rover_rendezvous,
+    fit_rover_bias_drifts,
 )
 from perimeter_flux.sample_data import ACAPULCO_EDDY_VERTICES
 from perimeter_flux.simulator import simulate_multiday_eddy_benchmark
@@ -50,6 +55,7 @@ SCENARIO_NAMES: tuple[str, ...] = (
     "combined_showcase",
     "multiday_ship_upwind",
     "multiday_ship_interior",
+    "rover_rendezvous",
 )
 
 _DEFAULT_START = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
@@ -823,6 +829,97 @@ def _scenario_multiday_ship_interior(
     return asv_df, met_df, meta
 
 
+def _scenario_rover_rendezvous(
+    start_time: datetime,
+    seed: int,
+    vertices: Sequence[tuple[float, float]],
+) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
+    """4-ASV scenario: 3 station-keepers (Oshen1..3) + 1 full-time rover (Oshen4) with +0.6 ppm offset."""
+    n_hours = 48
+    n_v = len(vertices)
+    tri_vertices = (vertices[0], vertices[n_v // 3], vertices[(2 * n_v) // 3])
+    xy_tri, origin_lat_deg, origin_lon_deg = _prepare_frame(tri_vertices)
+
+    u_wind, v_wind = 7.0, 0.0
+    gx, gy = -1.0e-5, 0.0
+    mblh = 950.0
+    rover_offset_ppm = 0.6
+    expected_cdrr = _analytical_linear_cdrr(xy_tri, u_wind, v_wind, gx, gy, mblh)
+
+    times_sec = _regular_times_sec(n_hours, step_minutes=30.0)
+    rows: list[dict[str, object]] = []
+    for idx, (lat, lon) in enumerate(tri_vertices):
+        c = 418.0 + gx * float(xy_tri[idx, 0]) + gy * float(xy_tri[idx, 1])
+        asv_id = f"Oshen{idx + 1}"
+        for t_s in times_sec:
+            rows.append(
+                {
+                    "asv_id": asv_id,
+                    "timestamp": start_time + timedelta(seconds=float(t_s)),
+                    "latitude": float(lat),
+                    "longitude": float(lon),
+                    "co2_1": c,
+                    "co2_2": None,
+                    "u_wind": u_wind,
+                    "v_wind": v_wind,
+                }
+            )
+
+    # Rover tours Oshen1 (0-4 hr) -> eddy center (12-16 hr) -> Oshen2 (20-24 hr) ->
+    # beyond rim of Oshen2 (32 hr) -> Oshen3 (40-48 hr)
+    p0 = xy_tri[0]
+    p1 = xy_tri[1]
+    p2 = xy_tri[2]
+    p_center = np.array([0.0, 0.0], dtype=np.float64)
+    p_beyond = 1.25 * p1
+    waypoints = [
+        (0.0, p0),
+        (4.0, p0),
+        (12.0, p_center),
+        (20.0, p1),
+        (24.0, p1),
+        (30.0, p_beyond),
+        (38.0, p2),
+        (48.0, p2),
+    ]
+    wp_t = np.array([w[0] * 3600.0 for w in waypoints], dtype=np.float64)
+    wp_x = np.array([float(w[1][0]) for w in waypoints], dtype=np.float64)
+    wp_y = np.array([float(w[1][1]) for w in waypoints], dtype=np.float64)
+
+    rx = np.interp(times_sec, wp_t, wp_x)
+    ry = np.interp(times_sec, wp_t, wp_y)
+    r_lats, r_lons = local_en_to_latlon(np.column_stack((rx, ry)), origin_lat_deg, origin_lon_deg)
+    for k, t_s in enumerate(times_sec):
+        c_rover = 418.0 + gx * float(rx[k]) + gy * float(ry[k]) + rover_offset_ppm
+        rows.append(
+            {
+                "asv_id": "Oshen4",
+                "timestamp": start_time + timedelta(seconds=float(t_s)),
+                "latitude": float(r_lats[k]),
+                "longitude": float(r_lons[k]),
+                "co2_1": c_rover,
+                "co2_2": None,
+                "u_wind": u_wind,
+                "v_wind": v_wind,
+            }
+        )
+
+    met_df = _hourly_met(start_time, [mblh] * n_hours)
+    meta = ScenarioMetadata(
+        name="rover_rendezvous",
+        description=(
+            "4-ASV no-swap rover deployment: 3 station-keepers (Oshen1-Oshen3) hold the perimeter "
+            "triangle while full-time rover Oshen4 (+0.6 ppm offset) tours interior, rim, and beyond."
+        ),
+        expected_cdrr_tco2_hr=expected_cdrr,
+        expected_error_bars=(ErrorBar.STABLE,),
+        start_time=start_time,
+        n_hours=n_hours,
+        seed=seed,
+    )
+    return _build_asv_df(rows), met_df, meta
+
+
 _SCENARIO_BUILDERS = {
     "steady_drawdown": _scenario_steady_drawdown,
     "three_asv_single_sensor": _scenario_three_asv_single_sensor,
@@ -836,6 +933,7 @@ _SCENARIO_BUILDERS = {
     "combined_showcase": _scenario_combined_showcase,
     "multiday_ship_upwind": _scenario_multiday_ship_upwind,
     "multiday_ship_interior": _scenario_multiday_ship_interior,
+    "rover_rendezvous": _scenario_rover_rendezvous,
 }
 
 
@@ -903,18 +1001,15 @@ _CAROUSEL_G_C0_PPM_M = -1.0e-5
 _CAROUSEL_BASE_CO2_PPM = 418.0
 
 
-@dataclass(frozen=True, slots=True)
-class SensorBiasDrift:
-    """Per-ASV static CO2 calibration bias (ppm) and linear temporal drift (ppm day^-1)."""
-
-    static_bias_ppm: float
-    linear_drift_ppm_day: float
-
-
 DEFAULT_CAROUSEL_SENSOR_DRIFT: tuple[SensorBiasDrift, SensorBiasDrift, SensorBiasDrift] = (
     SensorBiasDrift(0.25, 0.024),
     SensorBiasDrift(-0.15, -0.006),
     SensorBiasDrift(-0.05, 0.018),
+)
+
+DEFAULT_ROVER_4ASV_SENSOR_DRIFT: tuple[SensorBiasDrift, SensorBiasDrift, SensorBiasDrift, SensorBiasDrift] = (
+    *DEFAULT_CAROUSEL_SENSOR_DRIFT,
+    SensorBiasDrift(0.10, -0.012),
 )
 
 _CAROUSEL_GT_SCHEMA = pl.Schema(
@@ -1425,41 +1520,51 @@ def print_bias_benchmark_metrics() -> None:
         "yes (mean) = mean within 35%, |lag|<RMSE_nonlag | partial = 35-100% | no (masked)"
     )
 
-    shuttle_df = run_shuttle_rover_bias_benchmark(
+    rover_df = run_rover_rendezvous_bias_benchmark(
         vertices=ACAPULCO_EDDY_VERTICES,
         decay_tau_days=summary.decay_tau_days,
-        sensor_drifts=summary.sensor_drifts,
+        sensor_drifts_3asv=summary.sensor_drifts,
     )
     print(
-        "\n3-ASV Hybrid Shuttle-Rover Relay-Swap Benchmark (straight downwind + V-tack upwind, "
+        "\nNo-Swap Rover Rendezvous Benchmark (3-ASV & 4-ASV full-time rover, "
         "areal RMSE vs. carousel p1_static & p2_step120):"
     )
     with benchmark_table_config():
-        print(shuttle_df)
+        print(rover_df)
 
 
 # ---------------------------------------------------------------------------
-# 3-ASV Hybrid Shuttle-Rover Relay-Swap Bias-Drift Benchmark
+# No-Swap Rover Rendezvous Bias-Drift Benchmark (3-ASV & 4-ASV)
 # ---------------------------------------------------------------------------
 
-"""3-ASV Shuttle-Rover Relay-Swap trajectory analysis variants:
-    * Raw vs. calibrate_relay_rendezvous_co2.
-    * Keep the rover in the compute_acpf input dataframe (vtack mixed hull vs. pair station-keepers only).
+ROVER_BENCHMARK_MODES: tuple[str, ...] = (
+    "r1_raw_3asv",
+    "r2_cal_3asv",
+    "r3_raw_4asv",
+    "r4_cal_4asv",
+)
 """
-SHUTTLE_POS_MODES: tuple[str, ...] = (
-    "s1_raw_vtack",  # raw 6-swap, mixed hull
-    "s2_cal_vtack",  # relay-cal, mixed hull
-    "s3_cal_pair",
-)  # relay-cal, station pair
+- **3-ASV (`2 station-keepers + 1 full-time rover`)**: 2 station-keepers hold fixed
+upwind/downwind vertices (`TWO_ASV_EXTRAPOLATED` diamond, zero role-handoff gaps); full-time
+rover shuttles straight downwind + V-tack upwind (also sampling beyond the eddy rim) and
+rendezvous within 20 km at both endpoints.
+- **4-ASV (`3 station-keepers + 1 full-time rover`)**: 3 station-keepers hold an equilateral
+`STABLE` perimeter triangle; full-time rover tours the eddy interior, rim, and beyond,
+rendezvousing within 20 km at all 3 vertices.
+- **`cal` modes**: calibrate relative static bias & linear drift purely via
+`detect_rover_rendezvous` + `fit_rover_bias_drifts` (no ground-truth peeking), comparing areal
+RMSE and CDR error % directly against the 3-ASV Carousel
+(`p1_static`, `p2_step120`, `p3_cont360`) in `uv run acpf-bias-benchmark`.
+"""
 
-_SHUTTLE_GT_SCHEMA = pl.Schema(
+_ROVER_GT_SCHEMA = pl.Schema(
     {
         "period_start": pl.Datetime("us", "UTC"),
         "expected_cdrr_tco2_km2_hr": pl.Float64,
     }
 )
 
-_SHUTTLE_BENCHMARK_SCHEMA = pl.Schema(
+_ROVER_BENCHMARK_SCHEMA = pl.Schema(
     {
         "env": pl.String,
         "bias": pl.String,
@@ -1470,145 +1575,52 @@ _SHUTTLE_BENCHMARK_SCHEMA = pl.Schema(
         "rmse_vs_p1_ratio": pl.Float64,
         "rmse_vs_p2_ratio": pl.Float64,
         "valid_hours": pl.Int64,
+        "n_rendezvous": pl.Int64,
         "hull_3asv_hours": pl.Int64,
         "diamond_2asv_hours": pl.Int64,
     }
 )
 
 
-def calibrate_relay_rendezvous_co2(
-    asv_df: pl.DataFrame,
-    *,
-    colocation_radius_m: float = 1_000.0,
-) -> tuple[pl.DataFrame, dict[str, SensorBiasDrift]]:
-    """Estimate and remove relative per-ASV CO2 static bias and linear drift from co-located rendezvous.
-
-    Automatically detects all pairwise co-located observations (3D ECEF separation <=
-    ``colocation_radius_m``) and solves an exact zero-sum gauge-constrained ordinary least-squares
-    system for each ASV's relative ``(static_bias_ppm, linear_drift_ppm_day)``. Fleet-mean
-    common-mode offset and drift are preserved untouched because relative intercomparisons cannot
-    observe absolute WMO-scale drift.
-    """
-    if colocation_radius_m <= 0.0 or not math.isfinite(colocation_radius_m):
-        raise ValueError(f"colocation_radius_m must be finite and positive, got {colocation_radius_m}.")
-
-    asv_ids = sorted(asv_df["asv_id"].unique().to_list())
-    n_asvs = len(asv_ids)
-    if n_asvs < 2:
-        raise ValueError(f"Need at least 2 distinct ASVs for pairwise calibration, got {n_asvs}.")
-    id_to_idx = {aid: idx for idx, aid in enumerate(asv_ids)}
-
-    t0 = asv_df["timestamp"].min()
-    if t0 is None:
-        raise ValueError("asv_df is empty.")
-
-    # Reduced zero-sum basis: unknowns for ASVs 0..n_asvs-2; last ASV is minus the sum of others.
-    n_free = n_asvs - 1
-    design_rows: list[NDArray[np.float64]] = []
-    obs_diffs: list[float] = []
-
-    for _, grp in asv_df.group_by("timestamp", maintain_order=True):
-        valid = grp.filter(
-            pl.col("co2_1").is_not_null()
-            & pl.col("co2_1").is_finite()
-            & pl.col("latitude").is_finite()
-            & pl.col("longitude").is_finite()
-        )
-        if valid.height < 2:
-            continue
-        lats = valid["latitude"].to_numpy()
-        lons = valid["longitude"].to_numpy()
-        ecef = latlon_to_ecef(lats, lons)
-        co2_vals = valid["co2_1"].to_numpy()
-        ids = valid["asv_id"].to_list()
-        ts_val = valid["timestamp"][0]
-        t_day = (ts_val - t0).total_seconds() / 86_400.0
-
-        m = valid.height
-        for a in range(m):
-            for b in range(a + 1, m):
-                dist_m = float(np.linalg.norm(ecef[a] - ecef[b]))
-                if dist_m > colocation_radius_m:
-                    continue
-                ia = id_to_idx[ids[a]]
-                ib = id_to_idx[ids[b]]
-                row = np.zeros(2 * n_free, dtype=np.float64)
-                # Contribution of ASV ia (+1) minus ASV ib (-1) in zero-sum basis
-                if ia < n_free:
-                    row[ia] += 1.0
-                    row[n_free + ia] += t_day
-                else:
-                    row[:n_free] -= 1.0
-                    row[n_free:] -= t_day
-                if ib < n_free:
-                    row[ib] -= 1.0
-                    row[n_free + ib] -= t_day
-                else:
-                    row[:n_free] += 1.0
-                    row[n_free:] += t_day
-                design_rows.append(row)
-                obs_diffs.append(float(co2_vals[a] - co2_vals[b]))
-
-    if not design_rows:
-        raise ValueError("No co-located ASV pairs found within colocation_radius_m.")
-
-    h_mat = np.vstack(design_rows)
-    y_vec = np.array(obs_diffs, dtype=np.float64)
-    theta, *_ = np.linalg.lstsq(h_mat, y_vec, rcond=None)
-
-    b0_free = theta[:n_free]
-    bd_free = theta[n_free:]
-    b0_all = np.append(b0_free, -float(np.sum(b0_free)))
-    bd_all = np.append(bd_free, -float(np.sum(bd_free)))
-
-    estimated = {
-        asv_ids[i]: SensorBiasDrift(static_bias_ppm=float(b0_all[i]), linear_drift_ppm_day=float(bd_all[i]))
-        for i in range(n_asvs)
-    }
-
-    bias_df = pl.DataFrame(
-        {
-            "asv_id": asv_ids,
-            "_est_b0": b0_all,
-            "_est_bd": bd_all,
-        }
-    )
-    calibrated = (
-        asv_df.join(bias_df, on="asv_id", how="left")
-        .with_columns(
-            (
-                pl.col("co2_1")
-                - pl.col("_est_b0")
-                - pl.col("_est_bd") * ((pl.col("timestamp") - pl.lit(t0)).dt.total_seconds() / 86_400.0)
-            ).alias("co2_1")
-        )
-        .drop(["_est_b0", "_est_bd"])
-    )
-    return calibrated, estimated
+def _rover_endpoint_dwell_pos(
+    anchor: NDArray[np.float64],
+    radial_dir: NDArray[np.float64],
+    tau_hr: int,
+    swap_hours: int,
+    coloc_sep_m: float,
+) -> NDArray[np.float64]:
+    """Symmetric close-proximity dwell (100 m) inside 20 km around a station-keeper."""
+    # Alternate +/- offset across dwell so any spatial CO2 gradient averages cleanly to zero.
+    sign = 1.0 if (tau_hr % 2 == 0) else -1.0
+    if tau_hr == swap_hours // 2:
+        # Brief beyond-rim excursion (1.08 * R_ring, still inside 20 km gate at Acapulco scale)
+        return anchor + (sign * 8_000.0) * radial_dir
+    return anchor + (sign * coloc_sep_m) * radial_dir
 
 
-def generate_shuttle_rover_case(
+def generate_rover_benchmark_case(
     env_mode: str,
     bias_mode: str,
-    pos_mode: str,
+    rover_mode: str,
     *,
     vertices: Sequence[tuple[float, float]] = ACAPULCO_EDDY_VERTICES,
     start_time: datetime | None = None,
     leg_hours: int = 36,
     swap_hours: int = 12,
-    n_swaps: int = 6,
+    n_legs: int = 6,
     tack_offset_ratio: float = 0.30,
     decay_tau_days: float = 10.0,
     init_wind_heading_deg: float = 10.0,
-    sensor_drifts: tuple[SensorBiasDrift, SensorBiasDrift, SensorBiasDrift] = DEFAULT_CAROUSEL_SENSOR_DRIFT,
+    sensor_drifts_3asv: tuple[SensorBiasDrift, SensorBiasDrift, SensorBiasDrift] = DEFAULT_CAROUSEL_SENSOR_DRIFT,
+    sensor_drifts_4asv: tuple[
+        SensorBiasDrift, SensorBiasDrift, SensorBiasDrift, SensorBiasDrift
+    ] = DEFAULT_ROVER_4ASV_SENSOR_DRIFT,
 ) -> tuple[pl.DataFrame, pl.DataFrame, ScenarioMetadata]:
-    """Generate hourly single-sensor telemetry for the 3-ASV Hybrid Shuttle-Rover Relay-Swap benchmark.
+    """Generate hourly single-sensor telemetry for the no-swap Rover Rendezvous benchmark.
 
-    Downwind rover legs sail straight along the wind-aligned baseline (collinear -> 2-ASV diamond
-    extrapolation); upwind return legs sail a broad V-tack arc offset by ``+/- tack_offset_ratio *
-    (2 * R_ring)`` (forming a non-degenerate 3-ASV triangle). At each endpoint swap, the arriving
-    rover co-locates within 100 m of the endpoint station-keeper for ``swap_hours`` while the
-    opposite station-keeper maintains continuous upwind-downwind flux measurement.
+    Station-keepers never swap roles or leave station; the last ASV is a full-time rover
+    that visits station-keepers periodically (with close symmetric co-location dwells)
+    and also traverses the eddy interior and beyond the eddy rim.
     """
     if env_mode not in CAROUSEL_ENV_MODES:
         valid = ", ".join(CAROUSEL_ENV_MODES)
@@ -1616,79 +1628,131 @@ def generate_shuttle_rover_case(
     if bias_mode not in CAROUSEL_BIAS_MODES:
         valid = ", ".join(CAROUSEL_BIAS_MODES)
         raise ValueError(f"Unknown bias_mode {bias_mode!r}; expected one of: {valid}.")
-    if pos_mode not in SHUTTLE_POS_MODES:
-        valid = ", ".join(SHUTTLE_POS_MODES)
-        raise ValueError(f"Unknown pos_mode {pos_mode!r}; expected one of: {valid}.")
+    if rover_mode not in ROVER_BENCHMARK_MODES:
+        valid = ", ".join(ROVER_BENCHMARK_MODES)
+        raise ValueError(f"Unknown rover_mode {rover_mode!r}; expected one of: {valid}.")
     if leg_hours <= 0:
         raise ValueError(f"leg_hours must be positive, got {leg_hours}.")
     if swap_hours <= 0:
         raise ValueError(f"swap_hours must be positive, got {swap_hours}.")
-    if n_swaps <= 0:
-        raise ValueError(f"n_swaps must be positive, got {n_swaps}.")
+    if n_legs <= 0:
+        raise ValueError(f"n_legs must be positive, got {n_legs}.")
     if tack_offset_ratio < 0.0 or not math.isfinite(tack_offset_ratio):
         raise ValueError(f"tack_offset_ratio must be finite and non-negative, got {tack_offset_ratio}.")
     if decay_tau_days <= 0.0 or not math.isfinite(decay_tau_days):
         raise ValueError(f"decay_tau_days must be finite and positive, got {decay_tau_days}.")
-    if len(sensor_drifts) != 3:
-        raise ValueError(f"sensor_drifts must have length 3, got {len(sensor_drifts)}.")
+
+    is_4asv = "4asv" in rover_mode
+    n_asvs = 4 if is_4asv else 3
+    drifts: tuple[SensorBiasDrift, ...] = sensor_drifts_4asv if is_4asv else sensor_drifts_3asv
+    if len(drifts) != n_asvs:
+        raise ValueError(f"Expected {n_asvs} sensor_drifts for {rover_mode}, got {len(drifts)}.")
 
     t0 = _DEFAULT_START if start_time is None else start_time.astimezone(UTC)
     ring_radius_m, _, origin_lat_deg, origin_lon_deg = _carousel_geometry(vertices)
     c_col = _carousel_column_factor()
-    # Area-invariant areal uptake density (tCO2 km^-2 hr^-1) matching the 3-ASV carousel benchmark
     psi_0 = c_col * 1e6 * _CAROUSEL_U0_M_S * abs(_CAROUSEL_G_C0_PPM_M)
     tau_decay_sec = decay_tau_days * 86_400.0
 
     step_hours = leg_hours + swap_hours
-    n_hours = n_swaps * step_hours
+    n_hours = n_legs * step_hours
     hours = np.arange(n_hours + 1, dtype=np.float64)
     times_sec = hours * 3600.0
     timestamps = [t0 + timedelta(hours=h) for h in range(n_hours + 1)]
 
-    # Wind-aligned baseline frame: e_par along init_wind_heading_deg, e_perp 90 deg CCW
     rad0 = math.radians(init_wind_heading_deg)
     e_par = np.array([math.cos(rad0), math.sin(rad0)], dtype=np.float64)
     e_perp = np.array([-math.sin(rad0), math.cos(rad0)], dtype=np.float64)
-    p_u = -ring_radius_m * e_par
-    p_d = ring_radius_m * e_par
     baseline_m = 2.0 * ring_radius_m
-    coloc_sep_m = 100.0  # Safe non-contact co-location separation during endpoint swaps
+    coloc_sep_m = 100.0
 
-    # Compute (3, n_hours + 1, 2) local EN trajectories for Oshen1..3
-    pos_xy = np.empty((3, n_hours + 1, 2), dtype=np.float64)
-    u_idx, d_idx, r_idx = 0, 1, 2
-    for h in range(n_hours + 1):
-        if h == n_hours:
-            leg_idx = n_swaps - 1
-            tau_in_step = step_hours
-        else:
-            leg_idx = h // step_hours
-            tau_in_step = h % step_hours
-            if h > 0 and tau_in_step == 0:
-                # Completed previous swap: role handoff
-                if (leg_idx - 1) % 2 == 0:
-                    d_idx, r_idx = r_idx, d_idx
-                else:
-                    u_idx, r_idx = r_idx, u_idx
+    pos_xy = np.empty((n_asvs, n_hours + 1, 2), dtype=np.float64)
+    rover_idx = n_asvs - 1
 
-        is_downwind = (leg_idx % 2) == 0
-        pos_xy[u_idx, h] = p_u
-        pos_xy[d_idx, h] = p_d
+    if not is_4asv:
+        # 2 full-time station-keepers (Oshen1 upwind, Oshen2 downwind) + 1 full-time rover (Oshen3)
+        anchors = [
+            -ring_radius_m * e_par,
+            ring_radius_m * e_par,
+        ]
+        rad_dirs = [-e_par, e_par]
+        for sk_i in range(2):
+            pos_xy[sk_i, :] = anchors[sk_i]
 
-        if tau_in_step < leg_hours:
-            s = float(tau_in_step) / float(leg_hours)
-            if is_downwind:
-                pos_xy[r_idx, h] = (1.0 - s) * p_u + s * p_d
+        for h in range(n_hours + 1):
+            if h == n_hours:
+                leg_idx = n_legs - 1
+                tau_in_step = step_hours
             else:
-                tack_sign = 1.0 if ((leg_idx // 2) % 2 == 0) else -1.0
-                v_profile = 1.0 - abs(2.0 * s - 1.0)
-                pos_xy[r_idx, h] = (
-                    (1.0 - s) * p_d + s * p_u + (tack_sign * v_profile * tack_offset_ratio * baseline_m) * e_perp
+                leg_idx = h // step_hours
+                tau_in_step = h % step_hours
+            is_downwind = (leg_idx % 2) == 0
+            p_start = anchors[0] if is_downwind else anchors[1]
+            p_end = anchors[1] if is_downwind else anchors[0]
+            end_dir = rad_dirs[1] if is_downwind else rad_dirs[0]
+
+            if tau_in_step < leg_hours:
+                s = float(tau_in_step) / float(leg_hours)
+                if is_downwind:
+                    pos_xy[rover_idx, h] = (1.0 - s) * p_start + s * p_end
+                else:
+                    tack_sign = 1.0 if ((leg_idx // 2) % 2 == 0) else -1.0
+                    v_profile = 1.0 - abs(2.0 * s - 1.0)
+                    pos_xy[rover_idx, h] = (
+                        (1.0 - s) * p_start
+                        + s * p_end
+                        + (tack_sign * v_profile * tack_offset_ratio * baseline_m) * e_perp
+                    )
+            else:
+                pos_xy[rover_idx, h] = _rover_endpoint_dwell_pos(
+                    p_end, end_dir, tau_in_step - leg_hours, swap_hours, coloc_sep_m
                 )
-        else:
-            # Endpoint swap co-location (100 m perpendicular offset from station-keeper)
-            anchor = p_d if is_downwind else p_u
-            pos_xy[r_idx, h] = anchor + coloc_sep_m * e_perp
+    else:
+        # 3 full-time station-keepers (Oshen1..3 on equilateral triangle) + 1 full-time rover (Oshen4)
+        anchors = [
+            np.array(
+                [
+                    ring_radius_m * math.cos(math.radians(i * 120.0)),
+                    ring_radius_m * math.sin(math.radians(i * 120.0)),
+                ],
+                dtype=np.float64,
+            )
+            for i in range(3)
+        ]
+        rad_dirs = [a / float(np.linalg.norm(a)) for a in anchors]
+        for sk_i in range(3):
+            pos_xy[sk_i, :] = anchors[sk_i]
+
+        for h in range(n_hours + 1):
+            if h == n_hours:
+                leg_idx = n_legs - 1
+                tau_in_step = step_hours
+            else:
+                leg_idx = h // step_hours
+                tau_in_step = h % step_hours
+            v_start = leg_idx % 3
+            v_end = (leg_idx + 1) % 3
+            p_start = anchors[v_start]
+            p_end = anchors[v_end]
+
+            if tau_in_step < leg_hours:
+                s = float(tau_in_step) / float(leg_hours)
+                # Alternate passing through eddy interior (even legs) vs rim/beyond-rim arc (odd legs)
+                chord_mid = 0.5 * (p_start + p_end)
+                out_dir = chord_mid / float(np.linalg.norm(chord_mid))
+                v_profile = 1.0 - abs(2.0 * s - 1.0)
+                if (leg_idx % 2) == 0:
+                    # Dip inward through eddy center
+                    pos_xy[rover_idx, h] = (1.0 - s) * p_start + s * p_end - v_profile * chord_mid
+                else:
+                    # Swing beyond eddy rim (up to ~1.25 * R_ring)
+                    pos_xy[rover_idx, h] = (
+                        (1.0 - s) * p_start + s * p_end + (v_profile * 0.75 * ring_radius_m) * out_dir
+                    )
+            else:
+                pos_xy[rover_idx, h] = _rover_endpoint_dwell_pos(
+                    p_end, rad_dirs[v_end], tau_in_step - leg_hours, swap_hours, coloc_sep_m
+                )
 
     uv_arr = np.array(
         [_carousel_wind_uv(float(h), env_mode, init_heading_deg=init_wind_heading_deg) for h in hours],
@@ -1704,14 +1768,14 @@ def generate_shuttle_rover_case(
 
     apply_bias = bias_mode == "b2_bias_drift"
     parts: list[pl.DataFrame] = []
-    for idx in range(3):
+    for idx in range(n_asvs):
         asv_id = f"Oshen{idx + 1}"
         x_m = pos_xy[idx, :, 0]
         y_m = pos_xy[idx, :, 1]
         lats, lons = local_en_to_latlon(np.column_stack((x_m, y_m)), origin_lat_deg, origin_lon_deg)
         c_true = _CAROUSEL_BASE_CO2_PPM + gx * x_m + gy * y_m
         if apply_bias:
-            drift = sensor_drifts[idx]
+            drift = drifts[idx]
             bias_ppm = drift.static_bias_ppm + drift.linear_drift_ppm_day * (times_sec / 86_400.0)
             c1 = c_true + bias_ppm
         else:
@@ -1734,26 +1798,6 @@ def generate_shuttle_rover_case(
         )
 
     asv_df = pl.concat(parts).sort(["timestamp", "asv_id"])
-    if pos_mode in ("s2_cal_vtack", "s3_cal_pair"):
-        asv_df, _ = calibrate_relay_rendezvous_co2(asv_df)
-    if pos_mode == "s3_cal_pair":
-        # Retain only the two active endpoint station-keepers (furthest pair U & D) at each timestamp
-        # so WTT avoids discontinuous 2-ASV diamond <-> 3-ASV sliver hull transitions.
-        kept_parts: list[pl.DataFrame] = []
-        for _, grp in asv_df.group_by("timestamp", maintain_order=True):
-            ecef = latlon_to_ecef(grp["latitude"].to_numpy(), grp["longitude"].to_numpy())
-            best_d = -1.0
-            best_pair = (0, 1)
-            m = grp.height
-            for a in range(m):
-                for b in range(a + 1, m):
-                    d = float(np.linalg.norm(ecef[a] - ecef[b]))
-                    if d > best_d:
-                        best_d = d
-                        best_pair = (a, b)
-            kept_parts.append(grp[list(best_pair)])
-        asv_df = pl.concat(kept_parts).sort(["timestamp", "asv_id"])
-
     met_df = _hourly_met(t0, [_CAROUSEL_MBLH_M] * n_hours)
 
     t_h = np.arange(n_hours, dtype=np.float64) * 3600.0
@@ -1765,17 +1809,17 @@ def generate_shuttle_rover_case(
             "period_start": [t0 + timedelta(hours=h) for h in range(n_hours)],
             "expected_cdrr_tco2_km2_hr": gt_areal,
         },
-        schema=_SHUTTLE_GT_SCHEMA,
+        schema=_ROVER_GT_SCHEMA,
     )
 
     meta = ScenarioMetadata(
-        name=f"shuttle_{env_mode}_{bias_mode}_{pos_mode}",
+        name=f"rover_{env_mode}_{bias_mode}_{rover_mode}",
         description=(
-            f"3-ASV Hybrid Shuttle-Rover Relay-Swap benchmark ({env_mode}, {bias_mode}, {pos_mode}) "
-            f"with straight downwind + V-tack upwind ({tack_offset_ratio:.2f}L), {n_swaps} swaps."
+            f"No-swap Rover Rendezvous benchmark ({env_mode}, {bias_mode}, {rover_mode}): "
+            f"{n_asvs - 1} fixed station-keepers + 1 full-time rover, {n_legs} legs."
         ),
         expected_cdrr_tco2_hr=None,
-        expected_error_bars=(ErrorBar.STABLE, ErrorBar.TWO_ASV_EXTRAPOLATED),
+        expected_error_bars=(ErrorBar.STABLE,) if is_4asv else (ErrorBar.TWO_ASV_EXTRAPOLATED,),
         start_time=t0,
         n_hours=n_hours,
         seed=0,
@@ -1784,19 +1828,22 @@ def generate_shuttle_rover_case(
     return asv_df, met_df, meta
 
 
-def run_shuttle_rover_bias_benchmark(
+def run_rover_rendezvous_bias_benchmark(
     *,
     vertices: Sequence[tuple[float, float]] = ACAPULCO_EDDY_VERTICES,
     leg_hours: int = 36,
     swap_hours: int = 12,
-    n_swaps: int = 6,
+    n_legs: int = 6,
     tack_offset_ratio: float = 0.30,
     decay_tau_days: float = 10.0,
     init_wind_heading_deg: float = 10.0,
-    sensor_drifts: tuple[SensorBiasDrift, SensorBiasDrift, SensorBiasDrift] = DEFAULT_CAROUSEL_SENSOR_DRIFT,
+    sensor_drifts_3asv: tuple[SensorBiasDrift, SensorBiasDrift, SensorBiasDrift] = DEFAULT_CAROUSEL_SENSOR_DRIFT,
+    sensor_drifts_4asv: tuple[
+        SensorBiasDrift, SensorBiasDrift, SensorBiasDrift, SensorBiasDrift
+    ] = DEFAULT_ROVER_4ASV_SENSOR_DRIFT,
     config: ACPFConfig | None = None,
 ) -> pl.DataFrame:
-    """Run the 2x2x3 Hybrid Shuttle-Rover Relay-Swap benchmark and compare areal RMSE vs. 3-ASV carousel."""
+    """Run the 2x2x4 no-swap Rover Rendezvous benchmark and compare areal RMSE vs. 3-ASV carousel."""
     base_cfg = ACPFConfig() if config is None else config
     wtt_cfg = replace(base_cfg, flux_method=FluxMethod.WIND_TRAVEL_TIME, startup_backfill_window=None)
 
@@ -1806,7 +1853,7 @@ def run_shuttle_rover_bias_benchmark(
         vertices=vertices,
         decay_tau_days=decay_tau_days,
         init_wind_heading_deg=init_wind_heading_deg,
-        sensor_drifts=sensor_drifts,
+        sensor_drifts=sensor_drifts_3asv,
         config=base_cfg,
     )
 
@@ -1819,22 +1866,35 @@ def run_shuttle_rover_bias_benchmark(
         for bias_mode in CAROUSEL_BIAS_MODES:
             p1_rmse = carousel_areal_rmse[(env_mode, bias_mode, "p1_static")]
             p2_rmse = carousel_areal_rmse[(env_mode, bias_mode, "p2_step120")]
-            for pos_mode in SHUTTLE_POS_MODES:
-                asv_df, met_df, meta = generate_shuttle_rover_case(
+            for rover_mode in ROVER_BENCHMARK_MODES:
+                asv_df, met_df, meta = generate_rover_benchmark_case(
                     env_mode,
                     bias_mode,
-                    pos_mode,
+                    rover_mode,
                     vertices=vertices,
                     leg_hours=leg_hours,
                     swap_hours=swap_hours,
-                    n_swaps=n_swaps,
+                    n_legs=n_legs,
                     tack_offset_ratio=tack_offset_ratio,
                     decay_tau_days=decay_tau_days,
                     init_wind_heading_deg=init_wind_heading_deg,
-                    sensor_drifts=sensor_drifts,
+                    sensor_drifts_3asv=sensor_drifts_3asv,
+                    sensor_drifts_4asv=sensor_drifts_4asv,
                 )
                 assert meta.ground_truth_hourly is not None
-                res = compute_acpf(asv_df, met_df, config=wtt_cfg)
+                is_4asv = "4asv" in rover_mode
+                rover_id = "Oshen4" if is_4asv else "Oshen3"
+                sk_ids = ["Oshen1", "Oshen2", "Oshen3"] if is_4asv else ["Oshen1", "Oshen2"]
+                run_cfg = replace(wtt_cfg, rover_asv_id=rover_id)
+
+                if "_cal_" in rover_mode:
+                    rdv_df = detect_rover_rendezvous(asv_df, rover_id, config=run_cfg)
+                    est_drifts = fit_rover_bias_drifts(rdv_df, sk_ids, rover_id, meta.start_time)
+                    asv_run = apply_rover_bias_drifts(asv_df, est_drifts, meta.start_time)
+                else:
+                    asv_run = asv_df
+
+                res = compute_acpf(asv_run, met_df, config=run_cfg)
                 est_areal = res.hourly["net_cdrr_tco2_km2_hr"].to_numpy()
                 gt_areal = meta.ground_truth_hourly["expected_cdrr_tco2_km2_hr"].to_numpy()
                 valid = np.isfinite(est_areal) & np.isfinite(gt_areal)
@@ -1853,16 +1913,17 @@ def run_shuttle_rover_bias_benchmark(
                     {
                         "env": env_mode,
                         "bias": bias_mode,
-                        "pos": pos_mode,
+                        "pos": rover_mode,
                         "cdr_err_pct": cdr_err_pct,
                         "areal_rmse_tco2_km2_hr": areal_rmse,
                         "areal_mean_bias_tco2_km2_hr": areal_bias,
                         "rmse_vs_p1_ratio": areal_rmse / p1_rmse if p1_rmse > 1e-12 else float("nan"),
                         "rmse_vs_p2_ratio": areal_rmse / p2_rmse if p2_rmse > 1e-12 else float("nan"),
                         "valid_hours": int(np.count_nonzero(valid)),
+                        "n_rendezvous": res.rendezvous.height,
                         "hull_3asv_hours": n_hull,
                         "diamond_2asv_hours": n_diam,
                     }
                 )
 
-    return pl.DataFrame(rows, schema=_SHUTTLE_BENCHMARK_SCHEMA)
+    return pl.DataFrame(rows, schema=_ROVER_BENCHMARK_SCHEMA)

@@ -19,10 +19,14 @@ from perimeter_flux.config import (
     DEFAULT_MAX_TRANSIT_TIME,
     DEFAULT_MAX_WIND_DIR_CHANGE_DEG,
     DEFAULT_MAX_WIND_SPEED_REL_CHANGE,
+    DEFAULT_MBLH_M,
+    DEFAULT_MET_MAX_INTERP_GAP,
     DEFAULT_MIN_HULL_AREA_M2,
     DEFAULT_MIN_HULL_COMPACTNESS,
     DEFAULT_MIN_WIND_CONSTANCY,
     DEFAULT_P_ATM_PA,
+    DEFAULT_RENDEZVOUS_MAX_DISTANCE_M,
+    DEFAULT_ROVER_ASV_ID,
     DEFAULT_STREAMTUBE_QUAD_ORDER,
     DEFAULT_T_AIR_K,
     DEFAULT_TIME_INTERVAL,
@@ -44,6 +48,7 @@ from perimeter_flux.config import (
     InterpolationMethod,
     WindMode,
     is_pseudo_asv_id,
+    resolve_rover_asv_id,
 )
 
 
@@ -54,8 +59,12 @@ class TestConstants:
         assert DEFAULT_TIME_INTERVAL == timedelta(hours=1)
         assert DEFAULT_MAX_INTERP_GAP == timedelta(hours=3)
         assert DEFAULT_MAX_INTERP_GAP == 3 * DEFAULT_TIME_INTERVAL
+        assert DEFAULT_MET_MAX_INTERP_GAP == timedelta(hours=12)
         assert DEFAULT_MAX_TRANSIT_TIME == timedelta(hours=36)
         assert DEFAULT_STREAMTUBE_QUAD_ORDER == 4
+        assert DEFAULT_MBLH_M == 700.0
+        assert DEFAULT_ROVER_ASV_ID == "none"
+        assert DEFAULT_RENDEZVOUS_MAX_DISTANCE_M == 20_000.0
 
     def test_wgs84_constants(self):
         assert WGS84_SEMI_MAJOR_M == 6_378_137.0
@@ -286,6 +295,10 @@ class TestACPFConfig:
         assert cfg.max_extrapolated_wind_angle_deg == DEFAULT_MAX_EXTRAPOLATED_WIND_ANGLE_DEG
         assert cfg.default_t_air_k == DEFAULT_T_AIR_K
         assert cfg.default_p_atm_pa == DEFAULT_P_ATM_PA
+        assert cfg.default_mblh_m == DEFAULT_MBLH_M
+        assert cfg.met_max_interp_gap == DEFAULT_MET_MAX_INTERP_GAP
+        assert cfg.rover_asv_id == DEFAULT_ROVER_ASV_ID
+        assert cfg.rendezvous_max_distance_m == DEFAULT_RENDEZVOUS_MAX_DISTANCE_M
 
     def test_frozen_and_slots(self):
         cfg = ACPFConfig()
@@ -389,6 +402,19 @@ class TestACPFConfig:
             {"default_p_atm_pa": 0.0},
             {"default_p_atm_pa": -1000.0},
             {"default_p_atm_pa": float("inf")},
+            {"default_mblh_m": 0.0},
+            {"default_mblh_m": -100.0},
+            {"default_mblh_m": float("nan")},
+            {"default_mblh_m": float("inf")},
+            {"met_max_interp_gap": timedelta(0)},
+            {"met_max_interp_gap": timedelta(hours=-1)},
+            {"rendezvous_max_distance_m": 0.0},
+            {"rendezvous_max_distance_m": -500.0},
+            {"rendezvous_max_distance_m": float("nan")},
+            {"rendezvous_max_distance_m": float("inf")},
+            {"rover_asv_id": ""},
+            {"rover_asv_id": "   "},
+            {"rover_asv_id": "*Oshen1-Oshen2"},
         ],
     )
     def test_invalid_numeric_or_interval_bounds_raise_value_error(self, kwargs):
@@ -400,6 +426,8 @@ class TestACPFConfig:
         [
             {"time_interval": 3600},
             {"max_interp_gap": 10800},
+            {"met_max_interp_gap": 43200},
+            {"rover_asv_id": None},
             {"interpolation_method": "linear"},
             {"wind_mode": "uniform_mean"},
             {"flux_method": "wind_travel_time"},
@@ -410,3 +438,48 @@ class TestACPFConfig:
     def test_invalid_types_raise_type_error(self, kwargs):
         with pytest.raises(TypeError):
             ACPFConfig(**kwargs)
+
+
+class TestResolveRoverAsvId:
+    """Verify resolve_rover_asv_id handling for none, auto, last, and explicit IDs."""
+
+    def test_none_mode_returns_none_regardless_of_count(self):
+        assert resolve_rover_asv_id([], "none") is None
+        assert resolve_rover_asv_id(["Oshen1"], "none") is None
+        assert resolve_rover_asv_id(["Oshen1", "Oshen2"], "none") is None
+        assert resolve_rover_asv_id(["Oshen1", "Oshen2", "Oshen3"], "none") is None
+        assert resolve_rover_asv_id(["Oshen1", "*Oshen1-Oshen2", "Oshen2", "Oshen3"], "none") is None
+
+    def test_auto_mode_requires_two_and_selects_last_when_three_or_more(self):
+        with pytest.raises(ValueError, match="at least 2"):
+            resolve_rover_asv_id([], "auto")
+        with pytest.raises(ValueError, match="at least 2"):
+            resolve_rover_asv_id(["Oshen1"], "auto")
+        with pytest.raises(ValueError, match="at least 2"):
+            resolve_rover_asv_id(["Oshen1", "*Oshen1-Oshen2", "*Oshen2-Oshen1"], "auto")
+
+        assert resolve_rover_asv_id(["Oshen2", "Oshen1"], "auto") is None
+        assert resolve_rover_asv_id(["Oshen1", "Oshen2", "Oshen1"], "auto") is None
+        assert resolve_rover_asv_id(["Oshen3", "Oshen1", "Oshen2"], "auto") == "Oshen3"
+        assert resolve_rover_asv_id(["Oshen4", "Oshen1", "Oshen3", "Oshen2", "*Oshen1-Oshen2"], "auto") == "Oshen4"
+
+    def test_last_mode_requires_three_real_asvs(self):
+        for ids in ([], ["Oshen1"], ["Oshen1", "Oshen2"], ["Oshen1", "Oshen2", "*Oshen1-Oshen2"]):
+            with pytest.raises(ValueError, match="at least 2 station-keepers|at least 3"):
+                resolve_rover_asv_id(ids, "last")
+
+        assert resolve_rover_asv_id(["Oshen3", "Oshen1", "Oshen2"], "last") == "Oshen3"
+        assert resolve_rover_asv_id(["asv102", "asv101", "asv103", "asv101"], "last") == "asv103"
+
+    def test_explicit_id_validation(self):
+        assert resolve_rover_asv_id(["Oshen1", "Oshen2", "Oshen3"], "Oshen2") == "Oshen2"
+        assert resolve_rover_asv_id(["Oshen1", "Oshen2", "Oshen3", "Oshen4"], "Oshen1") == "Oshen1"
+
+        with pytest.raises(ValueError, match="not found|unknown"):
+            resolve_rover_asv_id(["Oshen1", "Oshen2", "Oshen3"], "Oshen9")
+        with pytest.raises(ValueError, match="at least 2 station-keepers|at least 3"):
+            resolve_rover_asv_id(["Oshen1", "Oshen2"], "Oshen2")
+        with pytest.raises(ValueError, match="reserved|pseudo"):
+            resolve_rover_asv_id(["Oshen1", "Oshen2", "Oshen3"], "*Oshen1-Oshen2")
+        with pytest.raises(ValueError, match="non-empty"):
+            resolve_rover_asv_id(["Oshen1", "Oshen2", "Oshen3"], "  ")

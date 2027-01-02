@@ -20,15 +20,17 @@ from perimeter_flux.config import (
     is_pseudo_asv_id,
 )
 from perimeter_flux.flux import co2_mass_per_ppm_kg_m3, effective_mblh_m
-from perimeter_flux.geodesy import project_latlon_to_local_en
+from perimeter_flux.geodesy import local_en_to_latlon, project_latlon_to_local_en
 from perimeter_flux.pipeline import (
     ACPFResult,
     MethodComparisonResult,
     compare_flux_methods,
     compute_acpf,
     compute_acpf_from_aligned,
+    summarize_acpf_totals,
     summarize_window,
 )
+from perimeter_flux.rendezvous import RENDEZVOUS_SCHEMA
 from perimeter_flux.sample_data import ACAPULCO_EDDY_VERTICES
 
 
@@ -664,3 +666,152 @@ class TestCompareFluxMethods:
         stor_net = comp.column_storage.hourly["net_cdrr_tco2_hr"].to_numpy()
         assert np.any(valid_wtt)
         np.testing.assert_allclose(wtt_net[valid_wtt], stor_net[valid_wtt], rtol=1e-9)
+
+
+class TestRoverIntegrationAndTotals:
+    """Verify full-time rover exclusion, ENU projection, default met, and summarize_acpf_totals."""
+
+    def test_optional_met_series_uses_default_mblh_700m(self):
+        base = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
+        tri = [ACAPULCO_EDDY_VERTICES[0], ACAPULCO_EDDY_VERTICES[2], ACAPULCO_EDDY_VERTICES[4]]
+        rows: list[dict[str, object]] = []
+        for idx, (lat, lon) in enumerate(tri):
+            for h in range(7):
+                rows.append(
+                    {
+                        "asv_id": f"Oshen{idx + 1}",
+                        "timestamp": base + timedelta(hours=h),
+                        "latitude": lat,
+                        "longitude": lon,
+                        "co2_1": 420.0 - 0.1 * idx,
+                        "co2_2": None,
+                        "u_wind": 7.0,
+                        "v_wind": 0.0,
+                    }
+                )
+        asv_df = pl.DataFrame(rows).with_columns(pl.col("timestamp").cast(pl.Datetime("us", "UTC")))
+        res = compute_acpf(asv_df)
+        assert res.rover_asv_id is None
+        assert res.rendezvous.height == 0
+        assert res.rendezvous.schema == RENDEZVOUS_SCHEMA
+        assert "is_rover" in res.aligned_asvs.columns
+        assert not res.aligned_asvs["is_rover"].any()
+        np.testing.assert_allclose(res.hourly["mblh_m"].to_numpy(), 700.0, rtol=1e-12)
+        np.testing.assert_allclose(res.hourly["t_air_k"].to_numpy(), DEFAULT_T_AIR_K, rtol=1e-12)
+        np.testing.assert_allclose(res.hourly["p_atm_pa"].to_numpy(), DEFAULT_P_ATM_PA, rtol=1e-12)
+
+        # compare_flux_methods also accepts met_series=None
+        comp = compare_flux_methods(asv_df)
+        np.testing.assert_allclose(comp.wtt_strict.hourly["mblh_m"].to_numpy(), 700.0, rtol=1e-12)
+
+    def test_rover_excluded_from_hull_and_appended_with_enu_track(self):
+        base = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
+        tri = [ACAPULCO_EDDY_VERTICES[0], ACAPULCO_EDDY_VERTICES[2], ACAPULCO_EDDY_VERTICES[4]]
+        lats = [p[0] for p in tri]
+        lons = [p[1] for p in tri]
+        _, origin_lat, origin_lon = project_latlon_to_local_en(lats, lons)
+        # Rover visits Oshen1 (close rendezvous) then moves to eddy center (0, 0)
+        n_hours = 16
+        rows: list[dict[str, object]] = []
+        for idx, (lat, lon) in enumerate(tri):
+            for h in range(n_hours + 1):
+                rows.append(
+                    {
+                        "asv_id": f"Oshen{idx + 1}",
+                        "timestamp": base + timedelta(hours=h),
+                        "latitude": lat,
+                        "longitude": lon,
+                        "co2_1": 420.0 - 0.1 * idx,
+                        "co2_2": None,
+                        "u_wind": 7.0,
+                        "v_wind": 0.0,
+                    }
+                )
+        center_lat, center_lon = local_en_to_latlon(np.zeros((1, 2)), origin_lat, origin_lon)
+        for h in range(n_hours + 1):
+            r_lat, r_lon = (tri[0][0], tri[0][1]) if h < 4 else (float(center_lat[0]), float(center_lon[0]))
+            rows.append(
+                {
+                    "asv_id": "Oshen4",
+                    "timestamp": base + timedelta(hours=h),
+                    "latitude": r_lat,
+                    "longitude": r_lon,
+                    "co2_1": 420.6,
+                    "co2_2": None,
+                    "u_wind": 7.0,
+                    "v_wind": 0.0,
+                }
+            )
+        asv_df = pl.DataFrame(rows).with_columns(pl.col("timestamp").cast(pl.Datetime("us", "UTC")))
+        sk_only_df = asv_df.filter(pl.col("asv_id") != "Oshen4")
+
+        res_with_rover = compute_acpf(asv_df, config=ACPFConfig(rover_asv_id="auto"))
+        res_sk_only = compute_acpf(sk_only_df, config=ACPFConfig(rover_asv_id="none"))
+
+        assert res_with_rover.rover_asv_id == "Oshen4"
+        assert res_with_rover.hourly.equals(res_sk_only.hourly)
+        assert res_with_rover.edges.equals(res_sk_only.edges)
+
+        rover_rows = res_with_rover.aligned_asvs.filter(pl.col("is_rover"))
+        assert rover_rows.height == n_hours
+        assert (rover_rows["asv_id"] == "Oshen4").all()
+        assert not rover_rows["on_hull"].any()
+        assert res_with_rover.rendezvous.height == 1
+        assert res_with_rover.rendezvous["station_keeper_asv_id"][0] == "Oshen1"
+        assert math.isclose(float(res_with_rover.rendezvous["mean_co2_diff_ppm"][0]), -0.6, abs_tol=1e-9)
+
+        # Invalid rover configuration raises ValueError
+        two_asvs = asv_df.filter(pl.col("asv_id").is_in(["Oshen1", "Oshen2"]))
+        with pytest.raises(ValueError, match="at least 3"):
+            compute_acpf(two_asvs, config=ACPFConfig(rover_asv_id="last"))
+
+    def test_summarize_acpf_totals_measured_vs_duration_scaled_and_empty(self):
+        base = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
+        hourly = pl.DataFrame(
+            {
+                "period_start": [base + timedelta(hours=h) for h in range(4)],
+                "net_cdrr_tco2_hr": [float("nan"), 100.0, 200.0, 300.0],
+                "net_cdrr_tco2_km2_hr": [float("nan"), 1.0, 2.0, 3.0],
+                "hull_area_km2": [100.0, 100.0, 100.0, 100.0],
+                "error_bar": pl.Series(
+                    [
+                        ErrorBar.STABLE,
+                        ErrorBar.STABLE,
+                        ErrorBar.TWO_ASV_EXTRAPOLATED,
+                        ErrorBar.INSUFFICIENT_ASVS,
+                    ],
+                    dtype=ERROR_BAR_DTYPE,
+                ),
+            }
+        )
+        summary = summarize_acpf_totals(
+            hourly,
+            time_interval=timedelta(hours=1),
+            max_error_bar=ErrorBar.TWO_ASV_EXTRAPOLATED,
+            n_rendezvous=3,
+        )
+        assert summary.height == 1
+        row = summary.row(0, named=True)
+        # Valid hours: h=1 (100) and h=2 (200); h=0 is NaN, h=3 exceeds max_error_bar
+        assert row["n_periods_total"] == 4
+        assert row["n_periods_valid"] == 2
+        assert math.isclose(row["total_duration_hours"], 4.0)
+        assert math.isclose(row["valid_duration_hours"], 2.0)
+        assert math.isclose(row["coverage_pct"], 50.0)
+        assert math.isclose(row["measured_cdr_tco2"], 300.0)
+        assert math.isclose(row["measured_cdr_tco2_km2"], 3.0)
+        assert math.isclose(row["mean_net_cdrr_tco2_hr"], 150.0)
+        assert math.isclose(row["mean_net_cdrr_tco2_km2_hr"], 1.5)
+        assert math.isclose(row["duration_scaled_cdr_tco2"], 600.0)
+        assert math.isclose(row["duration_scaled_cdr_tco2_km2"], 6.0)
+        assert row["n_stable_periods"] == 2
+        assert row["n_two_asv_extrapolated_periods"] == 1
+        assert row["n_rendezvous"] == 3
+        assert math.isclose(row["mean_hull_area_km2"], 100.0)
+
+        empty_summary = summarize_acpf_totals(hourly.clear())
+        assert empty_summary.height == 1
+        assert empty_summary["n_periods_total"][0] == 0
+        assert empty_summary["n_periods_valid"][0] == 0
+        assert math.isnan(float(empty_summary["measured_cdr_tco2"][0]))
+        assert math.isnan(float(empty_summary["duration_scaled_cdr_tco2"][0]))

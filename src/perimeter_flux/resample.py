@@ -219,6 +219,89 @@ def interval_average_channel(
     return result
 
 
+def interpolate_channel_at_times(
+    t_obs_sec: ArrayLike,
+    values: ArrayLike,
+    query_times_sec: ArrayLike,
+    method: InterpolationMethod = InterpolationMethod.LINEAR,
+    max_gap_sec: float = 10_800.0,
+) -> NDArray[np.float64]:
+    """Evaluate a channel interpolant at exact ``query_times_sec`` with gap gating.
+
+    Drops non-finite samples, sorts ascending, averages exact duplicate timestamps,
+    forbids extrapolation outside ``[t_obs[0], t_obs[-1]]``, and returns ``NaN``
+    for query points strictly inside any sample gap exceeding ``max_gap_sec``.
+    Exact timestamp hits on a gap boundary return the observed value.
+    """
+    if not math.isfinite(max_gap_sec) or max_gap_sec <= 0.0:
+        raise ValueError(f"max_gap_sec must be finite and > 0, got {max_gap_sec!r}.")
+
+    t_raw = np.asarray(t_obs_sec, dtype=np.float64)
+    v_raw = np.asarray(values, dtype=np.float64)
+    q_raw = np.asarray(query_times_sec, dtype=np.float64)
+    if t_raw.ndim != 1 or v_raw.ndim != 1 or t_raw.shape != v_raw.shape:
+        raise ValueError(f"t_obs_sec and values must have the same 1D shape, got {t_raw.shape} and {v_raw.shape}.")
+    if q_raw.ndim != 1:
+        raise ValueError(f"query_times_sec must be 1D, got shape {q_raw.shape}.")
+
+    n_q = q_raw.size
+    if n_q == 0:
+        return np.empty((0,), dtype=np.float64)
+
+    result = np.full(n_q, np.nan, dtype=np.float64)
+    finite_mask = np.isfinite(t_raw) & np.isfinite(v_raw)
+    t_fin = t_raw[finite_mask]
+    v_fin = v_raw[finite_mask]
+    if t_fin.size == 0:
+        return result
+
+    order = np.argsort(t_fin, kind="mergesort")
+    t_sorted = t_fin[order]
+    v_sorted = v_fin[order]
+    t_unique, inv, counts = np.unique(t_sorted, return_inverse=True, return_counts=True)
+    if t_unique.size == t_sorted.size:
+        v_unique = v_sorted
+    else:
+        v_unique = np.bincount(inv, weights=v_sorted) / counts
+
+    if t_unique.size == 1:
+        exact = np.isfinite(q_raw) & (q_raw == t_unique[0])
+        result[exact] = v_unique[0]
+        return result
+
+    t0 = float(t_unique[0])
+    t_rel = t_unique - t0
+    q_rel = q_raw - t0
+
+    in_span = np.isfinite(q_rel) & (q_rel >= 0.0) & (q_rel <= t_rel[-1])
+    if not np.any(in_span):
+        return result
+
+    cand_idx = np.flatnonzero(in_span)
+    qc = q_rel[cand_idx]
+    right_idx = np.searchsorted(t_rel, qc, side="left")
+    exact_hit = (right_idx < t_rel.size) & (t_rel[np.minimum(right_idx, t_rel.size - 1)] == qc)
+    if np.any(exact_hit):
+        exact_pos = np.flatnonzero(exact_hit)
+        result[cand_idx[exact_pos]] = v_unique[right_idx[exact_pos]]
+
+    interior_pos = np.flatnonzero(~exact_hit)
+    if interior_pos.size == 0:
+        return result
+
+    left_i = right_idx[interior_pos] - 1
+    right_i = right_idx[interior_pos]
+    gap_ok = (t_rel[right_i] - t_rel[left_i]) <= max_gap_sec
+    valid_pos = interior_pos[gap_ok]
+    if valid_pos.size == 0:
+        return result
+
+    interp = build_interpolator(t_rel, v_unique, method)
+    eval_idx = cand_idx[valid_pos]
+    result[eval_idx] = np.asarray(interp(q_rel[eval_idx]), dtype=np.float64)
+    return result
+
+
 def resample_asv_telemetry(
     asv_telemetry: pl.DataFrame,
     period_starts: pl.Series,
@@ -388,7 +471,7 @@ def resample_met_series(
     Matches directly when ``met_df`` is already provided strictly on the ``dt``
     period grid covering all requested ``period_starts``; otherwise aligns every
     channel via ``interval_average_channel`` with the configured interpolant and
-    ``max_interp_gap`` guard (doc/acpf_math.md Section 4.4).
+    ``met_max_interp_gap`` guard (doc/acpf_math.md Section 4.4).
     """
     for req in ("timestamp", "mblh_m"):
         if req not in met_df.columns:
@@ -420,7 +503,7 @@ def resample_met_series(
 
     dt_sec = config.time_interval.total_seconds()
     dt_us = round(dt_sec * 1_000_000)
-    max_gap_sec = config.max_interp_gap.total_seconds()
+    max_gap_sec = config.met_max_interp_gap.total_seconds()
     method = config.interpolation_method
 
     met_utc = met_df.with_columns(_to_utc_us_series(met_df["timestamp"], "timestamp"))

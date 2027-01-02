@@ -36,12 +36,12 @@ BASE_DATA_URL = "https://oco.carbonviews.org/data"
 #  wind-flow, u > 0 = blowing toward the east; v > 0 = blowing toward the north.
 SELECTED_COLUMNS: tuple[str, ...] = (
     "sounding_id",  # YYYYmmddHHMMSSff in UTC; satellites have ff fraction; ASVs have ff=04.
-    "orbit",        # satellite orbit or ASV ID + short date, e.g. "asv104-260227"
+    "orbit",  # satellite orbit or ASV ID + short date, e.g. "asv104-260227"
     "latitude",
     "longitude",
-    "xco2",         # ASV xCO2 or satellite XCO2
-    "u_wind",       # eastward wind flow in m/s, period-averaged, horizontal, earth-frame
-    "v_wind",       # northward wind flow in m/s
+    "xco2",  # ASV xCO2 or satellite XCO2
+    "u_wind",  # eastward wind flow in m/s, period-averaged, horizontal, earth-frame
+    "v_wind",  # northward wind flow in m/s
 )
 
 # Output schema column order matching perimeter_flux.resample expectations
@@ -439,8 +439,8 @@ def transform_asv_dataset(
     return TransformResult(df=result_df, borrowed_wind_data=borrowed_wind_data)
 
 
-def _build_column_metadata(df: pl.DataFrame) -> dict[str, dict[str, Any]]:
-    """Build per-column manifest statistics for a transformed ASV DataFrame."""
+def build_column_metadata(df: pl.DataFrame) -> dict[str, dict[str, Any]]:
+    """Build per-column manifest statistics for a DataFrame."""
     columns_meta: dict[str, dict[str, Any]] = {}
     for col in df.columns:
         dtype = df.schema[col]
@@ -473,7 +473,7 @@ def _build_column_metadata(df: pl.DataFrame) -> dict[str, dict[str, Any]]:
     return columns_meta
 
 
-def process_dataset(
+def ingest_dataset(
     url: str,
     output_csv_path: Path,
     columns: Sequence[str] = SELECTED_COLUMNS,
@@ -526,7 +526,7 @@ def process_dataset(
             "output_filename": output_csv_path.name,
             "file_size": total_bytes,
             "row_count": len(df),
-            "columns": _build_column_metadata(df),
+            "columns": build_column_metadata(df),
             "stats": {
                 "asv_ids": asv_ids,
                 "borrowed_wind_data": transformed.borrowed_wind_data,
@@ -546,3 +546,22 @@ def process_dataset(
     print(meta_text)
 
     return df
+
+
+def print_sample_urls() -> None:
+    """Print example averaged and raw dataset URLs for the Baja 2026 window."""
+    average = compose_dataset_url(region="Baja", year=2026, start_month=1, end_month=3, category="data_averaged")
+    raw = compose_dataset_url(region="Baja", year=2026, start_month=1, end_month=3, category="data_raw")
+    print(average)
+    print(raw)
+
+
+# TODO: Add CLI argparse if needed.
+def ingest_dataset_url() -> None:
+    """Download the raw Baja 2026 dataset, transform ASV rows, and save to CSV."""
+    # Dataset categories: 'data_averaged', 'data_raw', 'rss_wind_data', MBLH 'era5', ...
+    # NOTE: data_averaged has 15- instead of 16-digit sounding_id values (timestamps).
+    dataset_url = compose_dataset_url(region="Baja", year=2026, start_month=1, end_month=3, category="data_raw")
+    output_file = Path("data/baja_asv_2026.csv")
+
+    ingest_dataset(url=dataset_url, output_csv_path=output_file)

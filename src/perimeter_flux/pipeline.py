@@ -33,7 +33,7 @@ Inter-Period Stability & Ordered ErrorBar Precedence (Section 6.5)
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 import numpy as np
@@ -41,6 +41,7 @@ import polars as pl
 from numpy.typing import NDArray
 
 from perimeter_flux.config import (
+    DEFAULT_TIME_INTERVAL,
     ERROR_BAR_DTYPE,
     KG_PER_S_TO_T_PER_HR,
     MIN_WIND_SPEED_EPS,
@@ -48,6 +49,7 @@ from perimeter_flux.config import (
     ErrorBar,
     FluxMethod,
     WindMode,
+    resolve_rover_asv_id,
 )
 from perimeter_flux.flux import (
     ASVObservation,
@@ -55,7 +57,9 @@ from perimeter_flux.flux import (
     co2_mass_per_ppm_kg_m3,
     compute_period_flux,
 )
+from perimeter_flux.geodesy import project_latlon_to_fixed_en
 from perimeter_flux.lagrangian import LagrangianEdgeOutput, compute_lagrangian_flux_series
+from perimeter_flux.rendezvous import RENDEZVOUS_SCHEMA, detect_rover_rendezvous
 from perimeter_flux.resample import resample_asv_telemetry, resample_met_series
 
 _DEFAULT_CONFIG = ACPFConfig()
@@ -134,6 +138,7 @@ _ALIGNED_ASVS_SCHEMA = pl.Schema(
         "x_km": pl.Float64,
         "y_km": pl.Float64,
         "on_hull": pl.Boolean,
+        "is_rover": pl.Boolean,
         "co2_1": pl.Float64,
         "co2_2": pl.Float64,
         "co2_ppm": pl.Float64,
@@ -143,6 +148,29 @@ _ALIGNED_ASVS_SCHEMA = pl.Schema(
         "v_wind": pl.Float64,
         "wind_constancy": pl.Float64,
         "asv_drift_speed_m_s": pl.Float64,
+    }
+)
+
+_TOTALS_SCHEMA = pl.Schema(
+    {
+        "start_time": pl.Datetime("us", "UTC"),
+        "end_time": pl.Datetime("us", "UTC"),
+        "n_periods_total": pl.Int64,
+        "n_periods_valid": pl.Int64,
+        "total_duration_hours": pl.Float64,
+        "valid_duration_hours": pl.Float64,
+        "coverage_pct": pl.Float64,
+        "measured_cdr_tco2": pl.Float64,
+        "measured_cdr_tco2_km2": pl.Float64,
+        "duration_scaled_cdr_tco2": pl.Float64,
+        "duration_scaled_cdr_tco2_km2": pl.Float64,
+        "mean_net_cdrr_tco2_hr": pl.Float64,
+        "mean_net_cdrr_tco2_km2_hr": pl.Float64,
+        "mean_hull_area_km2": pl.Float64,
+        "n_stable_periods": pl.Int64,
+        "n_two_asv_extrapolated_periods": pl.Int64,
+        "n_rendezvous": pl.Int64,
+        "max_error_bar": pl.String,
     }
 )
 
@@ -185,6 +213,8 @@ class ACPFResult:
     hourly: pl.DataFrame
     edges: pl.DataFrame
     aligned_asvs: pl.DataFrame
+    rendezvous: pl.DataFrame = field(default_factory=lambda: pl.DataFrame(schema=RENDEZVOUS_SCHEMA))
+    rover_asv_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,7 +262,98 @@ def _empty_result() -> ACPFResult:
         hourly=pl.DataFrame(schema=_HOURLY_SCHEMA),
         edges=pl.DataFrame(schema=_EDGES_SCHEMA),
         aligned_asvs=pl.DataFrame(schema=_ALIGNED_ASVS_SCHEMA),
+        rendezvous=pl.DataFrame(schema=RENDEZVOUS_SCHEMA),
+        rover_asv_id=None,
     )
+
+
+def _build_default_met_frame(grid: pl.Series, config: ACPFConfig) -> pl.DataFrame:
+    """Build a constant meteorological DataFrame at ``grid`` from ``ACPFConfig`` defaults."""
+    n = grid.len()
+    return pl.DataFrame(
+        {
+            "period_start": grid,
+            "mblh_m": [config.default_mblh_m] * n,
+            "t_air_k": [config.default_t_air_k] * n,
+            "p_atm_pa": [config.default_p_atm_pa] * n,
+        },
+        schema=pl.Schema(
+            {
+                "period_start": pl.Datetime("us", "UTC"),
+                "mblh_m": pl.Float64,
+                "t_air_k": pl.Float64,
+                "p_atm_pa": pl.Float64,
+            }
+        ),
+    )
+
+
+def _project_rover_aligned_rows(
+    rover_aligned: pl.DataFrame,
+    origins_by_period: dict[datetime, tuple[float, float]],
+    config: ACPFConfig,
+) -> pl.DataFrame:
+    """Reconcile rover CO2 and project rover lat/lon into each period's station-keeper ENU frame."""
+    if rover_aligned.height == 0:
+        return pl.DataFrame(schema=_ALIGNED_ASVS_SCHEMA)
+
+    rows: list[dict[str, object]] = []
+    for row in rover_aligned.iter_rows(named=True):
+        ts = row["period_start"]
+        lat = _float_or_nan(row.get("latitude"))
+        lon = _float_or_nan(row.get("longitude"))
+        origin = origins_by_period.get(ts)
+        if origin is not None and math.isfinite(lat) and math.isfinite(lon) and all(math.isfinite(v) for v in origin):
+            xy_m = project_latlon_to_fixed_en([lat], [lon], origin[0], origin[1])
+            x_km = float(xy_m[0, 0]) * 1e-3
+            y_km = float(xy_m[0, 1]) * 1e-3
+        else:
+            x_km = float("nan")
+            y_km = float("nan")
+
+        c1 = _float_or_nan(row.get("co2_1"))
+        c2 = _float_or_nan(row.get("co2_2"))
+        c1_ok = math.isfinite(c1)
+        c2_ok = math.isfinite(c2)
+        if c1_ok and c2_ok:
+            c_ppm = 0.5 * (c1 + c2)
+            diff_ppm = abs(c1 - c2)
+            flagged = diff_ppm > config.max_co2_sensor_diff_ppm
+        elif c1_ok:
+            c_ppm = c1
+            diff_ppm = float("nan")
+            flagged = False
+        elif c2_ok:
+            c_ppm = c2
+            diff_ppm = float("nan")
+            flagged = False
+        else:
+            c_ppm = float("nan")
+            diff_ppm = float("nan")
+            flagged = False
+
+        rows.append(
+            {
+                "period_start": ts,
+                "asv_id": str(row["asv_id"]),
+                "latitude": lat,
+                "longitude": lon,
+                "x_km": x_km,
+                "y_km": y_km,
+                "on_hull": False,
+                "is_rover": True,
+                "co2_1": c1,
+                "co2_2": c2,
+                "co2_ppm": c_ppm,
+                "co2_sensor_diff_ppm": diff_ppm,
+                "co2_sensor_flagged": flagged,
+                "u_wind": _float_or_nan(row.get("u_wind")),
+                "v_wind": _float_or_nan(row.get("v_wind")),
+                "wind_constancy": _float_or_nan(row.get("wind_constancy")),
+                "asv_drift_speed_m_s": _float_or_nan(row.get("asv_drift_speed_m_s")),
+            }
+        )
+    return pl.DataFrame(rows, schema=_ALIGNED_ASVS_SCHEMA)
 
 
 def _infer_period_starts(asv_telemetry: pl.DataFrame, config: ACPFConfig) -> pl.Series:
@@ -270,15 +391,15 @@ def _float_or_nan(val: object) -> float:
     return float(val) if isinstance(val, (int, float)) else float("nan")
 
 
-def compute_acpf_from_aligned(
+def _compute_acpf_from_aligned_with_origins(
     aligned_asvs: pl.DataFrame,
     aligned_met: pl.DataFrame,
     *,
     config: ACPFConfig = _DEFAULT_CONFIG,
-) -> ACPFResult:
-    """Run Stages 2 and 3 on already period-aligned ASV and meteorological tables."""
+) -> tuple[ACPFResult, dict[datetime, tuple[float, float]]]:
+    """Run Stages 2 and 3 on already period-aligned tables and also return per-period ENU origins."""
     if aligned_asvs.height == 0 and aligned_met.height == 0:
-        return _empty_result()
+        return _empty_result(), {}
 
     asv_df = _normalize_ts_col(aligned_asvs, "period_start") if aligned_asvs.height > 0 else aligned_asvs
     met_df = _normalize_ts_col(aligned_met, "period_start") if aligned_met.height > 0 else aligned_met
@@ -292,7 +413,7 @@ def compute_acpf_from_aligned(
     periods_list: list[datetime] = periods_series.to_list()
     n_periods = len(periods_list)
     if n_periods == 0:
-        return _empty_result()
+        return _empty_result(), {}
 
     periods_us = periods_series.dt.epoch("us").to_numpy()
     dt_sec = config.time_interval.total_seconds()
@@ -558,6 +679,7 @@ def compute_acpf_from_aligned(
                     "x_km": d.x_m * 1e-3,
                     "y_km": d.y_m * 1e-3,
                     "on_hull": d.on_hull,
+                    "is_rover": False,
                     "co2_1": d.co2_1,
                     "co2_2": d.co2_2,
                     "co2_ppm": d.co2_ppm,
@@ -572,24 +694,189 @@ def compute_acpf_from_aligned(
 
     edges_df = pl.DataFrame(edge_rows, schema=_EDGES_SCHEMA)
     aligned_asvs_df = pl.DataFrame(asv_detail_rows, schema=_ALIGNED_ASVS_SCHEMA)
-    return ACPFResult(hourly=hourly_df, edges=edges_df, aligned_asvs=aligned_asvs_df)
+    origins_by_period = {
+        ts: (r.origin_lat_deg, r.origin_lon_deg) for ts, r in zip(periods_list, stage2_results, strict=True)
+    }
+    return ACPFResult(hourly=hourly_df, edges=edges_df, aligned_asvs=aligned_asvs_df), origins_by_period
 
 
+def compute_acpf_from_aligned(
+    aligned_asvs: pl.DataFrame,
+    aligned_met: pl.DataFrame,
+    *,
+    config: ACPFConfig = _DEFAULT_CONFIG,
+) -> ACPFResult:
+    """Run Stages 2 and 3 on already period-aligned ASV and meteorological tables."""
+    res, _ = _compute_acpf_from_aligned_with_origins(aligned_asvs, aligned_met, config=config)
+    return res
+
+
+# Main entry point to run the ACPF pipeline on loaded DataFrames.
 def compute_acpf(
     asv_telemetry: pl.DataFrame,
-    met_series: pl.DataFrame,
+    met_series: pl.DataFrame | None = None,
     *,
     config: ACPFConfig = _DEFAULT_CONFIG,
     period_starts: pl.Series | None = None,
 ) -> ACPFResult:
-    """Run the full 3-stage ACPF pipeline on raw asynchronous ASV telemetry and met inputs."""
+    """Run the full 3-stage ACPF pipeline on raw asynchronous ASV telemetry and optional met inputs.
+
+    When ``met_series`` is omitted (``None``), a constant meteorological table is built
+    using ``config.default_mblh_m``, ``config.default_t_air_k``, and ``config.default_p_atm_pa``.
+    When ``config.rover_asv_id`` resolves to a real ASV ID, that rover is excluded from the
+    perimeter hull and flux calculation, evaluated for raw-timestamp rendezvous against each
+    station-keeper, and appended to ``result.aligned_asvs`` with ``is_rover=True``.
+    """
     grid = _infer_period_starts(asv_telemetry, config) if period_starts is None else period_starts
     if grid.len() == 0:
         return _empty_result()
 
-    aligned_asvs = resample_asv_telemetry(asv_telemetry, grid, config=config)
-    aligned_met = resample_met_series(met_series, grid, config=config)
-    return compute_acpf_from_aligned(aligned_asvs, aligned_met, config=config)
+    all_ids = asv_telemetry["asv_id"].drop_nulls().unique().to_list() if asv_telemetry.height > 0 else []
+    rover_id = resolve_rover_asv_id(all_ids, config.rover_asv_id)
+    rendezvous_df = detect_rover_rendezvous(asv_telemetry, rover_id, config=config)
+
+    if rover_id is not None:
+        sk_telemetry = asv_telemetry.filter(pl.col("asv_id") != rover_id)
+        rv_telemetry = asv_telemetry.filter(pl.col("asv_id") == rover_id)
+    else:
+        sk_telemetry = asv_telemetry
+        rv_telemetry = None
+
+    aligned_sk = resample_asv_telemetry(sk_telemetry, grid, config=config)
+    aligned_met = (
+        _build_default_met_frame(grid, config)
+        if met_series is None
+        else resample_met_series(met_series, grid, config=config)
+    )
+    base_res, origins_by_period = _compute_acpf_from_aligned_with_origins(aligned_sk, aligned_met, config=config)
+
+    if rv_telemetry is not None and rv_telemetry.height > 0:
+        aligned_rv_raw = resample_asv_telemetry(rv_telemetry, grid, config=config)
+        aligned_rv = _project_rover_aligned_rows(aligned_rv_raw, origins_by_period, config)
+        if aligned_rv.height > 0:
+            merged_asvs = pl.concat([base_res.aligned_asvs, aligned_rv], how="vertical").sort(
+                ["period_start", "asv_id"]
+            )
+        else:
+            merged_asvs = base_res.aligned_asvs
+    else:
+        merged_asvs = base_res.aligned_asvs
+
+    return ACPFResult(
+        hourly=base_res.hourly,
+        edges=base_res.edges,
+        aligned_asvs=merged_asvs,
+        rendezvous=rendezvous_df,
+        rover_asv_id=rover_id,
+    )
+
+
+def summarize_acpf_totals(
+    hourly_df: pl.DataFrame,
+    *,
+    time_interval: timedelta = DEFAULT_TIME_INTERVAL,
+    max_error_bar: ErrorBar = ErrorBar.TWO_ASV_EXTRAPOLATED,
+    n_rendezvous: int = 0,
+) -> pl.DataFrame:
+    """Return a 1-row summary DataFrame with both strict measured and duration-scaled CDR totals."""
+    nan = float("nan")
+    dt_hr = time_interval.total_seconds() / 3600.0
+    if hourly_df.height == 0:
+        return pl.DataFrame(
+            [
+                {
+                    "start_time": None,
+                    "end_time": None,
+                    "n_periods_total": 0,
+                    "n_periods_valid": 0,
+                    "total_duration_hours": 0.0,
+                    "valid_duration_hours": 0.0,
+                    "coverage_pct": 0.0,
+                    "measured_cdr_tco2": nan,
+                    "measured_cdr_tco2_km2": nan,
+                    "duration_scaled_cdr_tco2": nan,
+                    "duration_scaled_cdr_tco2_km2": nan,
+                    "mean_net_cdrr_tco2_hr": nan,
+                    "mean_net_cdrr_tco2_km2_hr": nan,
+                    "mean_hull_area_km2": nan,
+                    "n_stable_periods": 0,
+                    "n_two_asv_extrapolated_periods": 0,
+                    "n_rendezvous": int(n_rendezvous),
+                    "max_error_bar": max_error_bar.value,
+                }
+            ],
+            schema=_TOTALS_SCHEMA,
+        )
+
+    df = _normalize_ts_col(hourly_df, "period_start").sort("period_start")
+    if df.schema["error_bar"] != ERROR_BAR_DTYPE:
+        df = df.with_columns(pl.col("error_bar").cast(ERROR_BAR_DTYPE))
+
+    n_total = df.height
+    total_dur_hr = n_total * dt_hr
+    start_time = df["period_start"][0]
+    end_time = df["period_start"][-1] + time_interval
+
+    valid_df = df.filter((pl.col("error_bar") <= max_error_bar) & pl.col("net_cdrr_tco2_hr").is_finite())
+    n_valid = valid_df.height
+    valid_dur_hr = n_valid * dt_hr
+    coverage_pct = (100.0 * n_valid / n_total) if n_total > 0 else 0.0
+
+    if n_valid > 0:
+        net_vals = valid_df["net_cdrr_tco2_hr"].to_numpy()
+        mean_net = float(np.mean(net_vals))
+        measured_cdr = float(np.sum(net_vals) * dt_hr)
+        scaled_cdr = mean_net * total_dur_hr
+
+        km2_vals = valid_df["net_cdrr_tco2_km2_hr"].to_numpy()
+        km2_fin = km2_vals[np.isfinite(km2_vals)]
+        if km2_fin.size > 0:
+            mean_km2 = float(np.mean(km2_fin))
+            measured_km2 = float(np.sum(km2_fin) * dt_hr)
+            scaled_km2 = mean_km2 * total_dur_hr
+        else:
+            mean_km2 = nan
+            measured_km2 = nan
+            scaled_km2 = nan
+    else:
+        mean_net = nan
+        measured_cdr = nan
+        scaled_cdr = nan
+        mean_km2 = nan
+        measured_km2 = nan
+        scaled_km2 = nan
+
+    area_series = df["hull_area_km2"].filter(df["hull_area_km2"].is_finite())
+    mean_area = float(area_series.to_numpy().mean()) if area_series.len() > 0 else nan
+
+    n_stable = df.filter(pl.col("error_bar") == ErrorBar.STABLE).height
+    n_extrap = df.filter(pl.col("error_bar") == ErrorBar.TWO_ASV_EXTRAPOLATED).height
+
+    return pl.DataFrame(
+        [
+            {
+                "start_time": start_time,
+                "end_time": end_time,
+                "n_periods_total": n_total,
+                "n_periods_valid": n_valid,
+                "total_duration_hours": total_dur_hr,
+                "valid_duration_hours": valid_dur_hr,
+                "coverage_pct": coverage_pct,
+                "measured_cdr_tco2": measured_cdr,
+                "measured_cdr_tco2_km2": measured_km2,
+                "duration_scaled_cdr_tco2": scaled_cdr,
+                "duration_scaled_cdr_tco2_km2": scaled_km2,
+                "mean_net_cdrr_tco2_hr": mean_net,
+                "mean_net_cdrr_tco2_km2_hr": mean_km2,
+                "mean_hull_area_km2": mean_area,
+                "n_stable_periods": n_stable,
+                "n_two_asv_extrapolated_periods": n_extrap,
+                "n_rendezvous": int(n_rendezvous),
+                "max_error_bar": max_error_bar.value,
+            }
+        ],
+        schema=_TOTALS_SCHEMA,
+    )
 
 
 def summarize_window(
@@ -718,7 +1005,7 @@ def _compute_scope_metrics(
 
 def compare_flux_methods(
     asv_telemetry: pl.DataFrame,
-    met_series: pl.DataFrame,
+    met_series: pl.DataFrame | None = None,
     *,
     ground_truth_df: pl.DataFrame | None = None,
     config: ACPFConfig = _DEFAULT_CONFIG,
@@ -737,8 +1024,16 @@ def compare_flux_methods(
             metrics_df=pl.DataFrame(schema=_METRICS_SCHEMA),
         )
 
-    aligned_asvs = resample_asv_telemetry(asv_telemetry, grid, config=config)
-    aligned_met = resample_met_series(met_series, grid, config=config)
+    all_ids = asv_telemetry["asv_id"].drop_nulls().unique().to_list() if asv_telemetry.height > 0 else []
+    rover_id = resolve_rover_asv_id(all_ids, config.rover_asv_id)
+    sk_telemetry = asv_telemetry.filter(pl.col("asv_id") != rover_id) if rover_id is not None else asv_telemetry
+
+    aligned_asvs = resample_asv_telemetry(sk_telemetry, grid, config=config)
+    aligned_met = (
+        _build_default_met_frame(grid, config)
+        if met_series is None
+        else resample_met_series(met_series, grid, config=config)
+    )
 
     cfg_strict = replace(config, flux_method=FluxMethod.WIND_TRAVEL_TIME, startup_backfill_window=None)
     cfg_backfill = replace(config, flux_method=FluxMethod.WIND_TRAVEL_TIME, startup_backfill_window=backfill_window)

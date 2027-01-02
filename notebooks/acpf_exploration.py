@@ -39,7 +39,12 @@ def _():
         InterpolationMethod,
         WindMode,
     )
-    from perimeter_flux.pipeline import compare_flux_methods, compute_acpf, summarize_window
+    from perimeter_flux.pipeline import (
+        compare_flux_methods,
+        compute_acpf,
+        summarize_acpf_totals,
+        summarize_window,
+    )
     from perimeter_flux.sample_data import (
         ACAPULCO_EDDY_VERTICES,
         IDL_EQUATOR_EDDY_VERTICES,
@@ -69,6 +74,7 @@ def _():
         mo,
         pl,
         step_index,
+        summarize_acpf_totals,
         summarize_window,
         timedelta,
     )
@@ -255,30 +261,11 @@ def _(ErrorBar, FluxMethod, InterpolationMethod, SCENARIO_NAMES, WindMode, mo):
 @app.cell(hide_code=True)
 def _(
     ACAPULCO_EDDY_VERTICES,
-    ACPFConfig,
-    ErrorBar,
-    FluxMethod,
     IDL_EQUATOR_EDDY_VERTICES,
-    InterpolationMethod,
-    WindMode,
-    backfill_dropdown,
-    co2_diff_slider,
-    compute_acpf,
-    constancy_slider,
-    diamond_offset_slider,
     eddy_location_dropdown,
-    extrap_wind_angle_slider,
-    flux_method_dropdown,
     generate_scenario,
-    interp_dropdown,
-    max_error_bar_dropdown,
-    mblh_rel_slider,
+    mo,
     scenario_dropdown,
-    summarize_window,
-    timedelta,
-    wind_dir_slider,
-    wind_mode_dropdown,
-    window_dropdown,
 ):
     vertices = ACAPULCO_EDDY_VERTICES if eddy_location_dropdown.value == "acapulco" else IDL_EQUATOR_EDDY_VERTICES
     asv_df, met_df, scenario_meta = generate_scenario(
@@ -286,6 +273,45 @@ def _(
         seed=42,
         vertices=vertices,
     )
+    _avail_ids = sorted(asv_df["asv_id"].unique().to_list()) if asv_df.height > 0 else []
+    _rover_opts = ["auto", "none", "last", *_avail_ids] if len(_avail_ids) >= 3 else ["auto", "none"]
+    _rover_default = "auto" if scenario_dropdown.value == "rover_rendezvous" else "none"
+    rover_dropdown = mo.ui.dropdown(
+        options=_rover_opts,
+        value=_rover_default,
+        label="Rover ASV:",
+    )
+    rover_dropdown
+    return asv_df, met_df, rover_dropdown, scenario_meta
+
+
+@app.cell(hide_code=True)
+def _(
+    ACPFConfig,
+    ErrorBar,
+    FluxMethod,
+    InterpolationMethod,
+    WindMode,
+    asv_df,
+    backfill_dropdown,
+    co2_diff_slider,
+    compute_acpf,
+    constancy_slider,
+    diamond_offset_slider,
+    extrap_wind_angle_slider,
+    flux_method_dropdown,
+    interp_dropdown,
+    max_error_bar_dropdown,
+    mblh_rel_slider,
+    met_df,
+    rover_dropdown,
+    summarize_acpf_totals,
+    summarize_window,
+    timedelta,
+    wind_dir_slider,
+    wind_mode_dropdown,
+    window_dropdown,
+):
     backfill_hr = int(backfill_dropdown.value)
     config = ACPFConfig(
         interpolation_method=InterpolationMethod(interp_dropdown.value),
@@ -298,6 +324,7 @@ def _(
         max_mblh_rel_change=float(mblh_rel_slider.value),
         diamond_offset_ratio=float(diamond_offset_slider.value),
         max_extrapolated_wind_angle_deg=float(extrap_wind_angle_slider.value),
+        rover_asv_id=str(rover_dropdown.value),
     )
     max_eb = ErrorBar(max_error_bar_dropdown.value)
     acpf_result = compute_acpf(asv_df, met_df, config=config)
@@ -306,13 +333,17 @@ def _(
         timedelta(hours=int(window_dropdown.value)),
         max_error_bar=max_eb,
     )
+    totals = summarize_acpf_totals(
+        acpf_result.hourly,
+        time_interval=config.time_interval,
+        max_error_bar=max_eb,
+        n_rendezvous=acpf_result.rendezvous.height,
+    )
     return (
         acpf_result,
-        asv_df,
         config,
         max_eb,
-        met_df,
-        scenario_meta,
+        totals,
         window_summary,
     )
 
@@ -326,6 +357,7 @@ def _(
     max_eb,
     mo,
     scenario_meta,
+    totals,
 ):
     kpis = compute_kpis(
         acpf_result.hourly,
@@ -339,6 +371,11 @@ def _(
             return "n/a"
         return f"{val:.2f} tCO₂/hr"
 
+    def _fmt_tot(val):
+        if val is None or (isinstance(val, float) and not math.isfinite(val)):
+            return "n/a"
+        return f"{val:,.1f} tCO₂"
+
     gt_line = (
         f" | **Ground Truth**: {_fmt(kpis['expected_cdrr_tco2_hr'])} "
         f"(Net residual: {_fmt(kpis['mean_net_error_tco2_hr'])})"
@@ -347,6 +384,8 @@ def _(
     )
     transit_val = kpis["mean_transit_hours"]
     transit_str = f"{transit_val:.2f} hr" if isinstance(transit_val, float) and math.isfinite(transit_val) else "n/a"
+    meas_cdr = totals["measured_cdr_tco2"][0]
+    scaled_cdr = totals["duration_scaled_cdr_tco2"][0]
     hourly_chart = build_hourly_cdrr_chart(
         acpf_result.hourly,
         expected_cdrr_tco2_hr=scenario_meta.expected_cdrr_tco2_hr,
@@ -360,9 +399,11 @@ def _(
                 f"*{scenario_meta.description}*\n\n"
                 f"- **Periods**: {kpis['n_periods']} total, **{kpis['n_stable']}** `stable`, "
                 f"**{kpis['n_included']}** `<= {max_eb.value}`, **{kpis['n_backfilled']}** backfilled "
-                f"| **Mean Transit τ**: {transit_str}\n"
+                f"| **Mean Transit τ**: {transit_str} "
+                f"| **Rover**: `{acpf_result.rover_asv_id or 'none'}` ({acpf_result.rendezvous.height} rendezvous)\n"
                 f"- **Mean Included Lateral CDRR (Φ_lat)**: {_fmt(kpis['mean_included_lateral_cdrr'])} | "
-                f"**Mean Included Net CDRR (Φ_net)**: {_fmt(kpis['mean_included_net_cdrr'])}{gt_line}"
+                f"**Mean Included Net CDRR (Φ_net)**: {_fmt(kpis['mean_included_net_cdrr'])}{gt_line}\n"
+                f"- **Measured CDR**: {_fmt_tot(meas_cdr)} | **Duration-Scaled CDR**: {_fmt_tot(scaled_cdr)}"
             ),
             mo.ui.altair_chart(hourly_chart, chart_selection=False, legend_selection=False),
         ]
@@ -439,6 +480,7 @@ def _(acpf_result, build_polygon_flux_map, hour_slider, mo, pl):
             acpf_result.aligned_asvs,
             acpf_result.hourly,
             selected_period=sel_period,
+            rendezvous_df=acpf_result.rendezvous,
         )
         sel_edges = acpf_result.edges.filter(pl.col("period_start") == sel_period).select(
             [
@@ -489,6 +531,37 @@ def _(
             mo.md("### 4. Dual-Sensor CO₂ Comparison & Reliability Table"),
             mo.ui.altair_chart(co2_chart, chart_selection=False, legend_selection=False),
             mo.ui.table(reliability_table, pagination=False),
+        ]
+    )
+
+
+@app.cell(hide_code=True)
+def _(acpf_result, mo):
+    if acpf_result.rover_asv_id is None:
+        _rdv_body = mo.md("No rover selected (`rover_asv_id = none`). Select a rover above to detect rendezvous.")
+    elif acpf_result.rendezvous.height == 0:
+        _rdv_body = mo.md(
+            f"No rendezvous intervals detected for rover `{acpf_result.rover_asv_id}` within distance gate."
+        )
+    else:
+        _rdv_cols = [
+            "station_keeper_asv_id",
+            "start_time",
+            "end_time",
+            "duration_hours",
+            "n_samples",
+            "min_distance_km",
+            "mean_distance_km",
+            "mean_co2_diff_ppm",
+            "std_co2_diff_ppm",
+            "mean_wind_speed_diff_m_s",
+            "mean_wind_dir_diff_deg",
+        ]
+        _rdv_body = mo.ui.table(acpf_result.rendezvous.select(_rdv_cols), pagination=False)
+    mo.vstack(
+        [
+            mo.md("### 4b. Rover Rendezvous Table (`station_keeper - rover`)"),
+            _rdv_body,
         ]
     )
 

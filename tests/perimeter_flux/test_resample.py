@@ -17,6 +17,7 @@ from perimeter_flux.config import (
 )
 from perimeter_flux.resample import (
     build_interpolator,
+    interpolate_channel_at_times,
     interval_average_channel,
     resample_asv_telemetry,
     resample_met_series,
@@ -392,8 +393,31 @@ class TestResampleMetSeries:
         expected = [800.0 + 100.0 * (h + 0.5) for h in range(6)]
         np.testing.assert_allclose(aligned["mblh_m"].to_numpy(), expected, atol=1e-12)
 
-        # Tighter max_interp_gap = 2 hr rejects the 3-hourly gap
-        tight_cfg = ACPFConfig(max_interp_gap=timedelta(hours=2))
+        # Tighter met_max_interp_gap = 2 hr rejects the 3-hourly gap
+        tight_cfg = ACPFConfig(met_max_interp_gap=timedelta(hours=2))
+        aligned_tight = resample_met_series(met_df, periods, tight_cfg)
+        assert np.all(np.isnan(aligned_tight["mblh_m"].to_numpy()))
+
+    def test_six_hourly_met_bridges_with_default_met_max_interp_gap(self):
+        base = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
+        # 6-hourly (4x/day) linear ramp over [0, 12 hr] + a 15-hour gap [12, 27 hr]
+        met_df = pl.DataFrame(
+            {
+                "timestamp": [base + timedelta(hours=h) for h in [0, 6, 12, 27]],
+                "mblh_m": [700.0, 820.0, 940.0, 1240.0],
+                "t_air_k": [290.0, 293.0, 296.0, 303.5],
+            }
+        ).with_columns(pl.col("timestamp").cast(pl.Datetime("us", "UTC")))
+
+        periods = _utc_hours(18, base)
+        aligned = resample_met_series(met_df, periods, ACPFConfig())
+        expected_mblh = [700.0 + 20.0 * (h + 0.5) for h in range(12)]
+        expected_t = [290.0 + 0.5 * (h + 0.5) for h in range(12)]
+        np.testing.assert_allclose(aligned["mblh_m"].to_numpy()[:12], expected_mblh, atol=1e-12)
+        np.testing.assert_allclose(aligned["t_air_k"].to_numpy()[:12], expected_t, atol=1e-12)
+        assert np.all(np.isnan(aligned["mblh_m"].to_numpy()[12:]))
+
+        tight_cfg = ACPFConfig(met_max_interp_gap=timedelta(hours=4))
         aligned_tight = resample_met_series(met_df, periods, tight_cfg)
         assert np.all(np.isnan(aligned_tight["mblh_m"].to_numpy()))
 
@@ -419,3 +443,37 @@ class TestResampleMetSeries:
         bad_met = pl.DataFrame({"timestamp": _utc_hours(2, base), "t_air_k": [293.0, 294.0]})
         with pytest.raises(ValueError, match="mblh_m"):
             resample_met_series(bad_met, _utc_hours(2, base), ACPFConfig())
+
+
+class TestInterpolateChannelAtTimes:
+    """Verify point-in-time interpolation helper shared with rendezvous detection."""
+
+    @pytest.mark.parametrize("method", list(InterpolationMethod))
+    def test_exact_linear_ramp_across_methods(self, method: InterpolationMethod):
+        t_obs = np.array([0.0, 600.0, 1800.0, 3600.0, 5400.0, 7200.0])
+        vals = 415.0 + 0.001 * t_obs
+        q_t = np.array([0.0, 300.0, 1200.0, 4500.0, 7200.0])
+        out = interpolate_channel_at_times(t_obs, vals, q_t, method=method, max_gap_sec=10_800.0)
+        np.testing.assert_allclose(out, 415.0 + 0.001 * q_t, rtol=1e-12, atol=1e-12)
+
+    def test_duplicates_nonfinite_no_extrapolation_and_gap_guard(self):
+        # Gap [1000, 5000] has length 4000 > max_gap_sec=2000
+        t_obs = np.array([1000.0, 0.0, 0.0, 5000.0, 6000.0, 2000.0])
+        vals = np.array([20.0, 8.0, 12.0, 50.0, 60.0, np.nan])
+        q_t = np.array([-100.0, 0.0, 500.0, 1000.0, 3000.0, 5000.0, 5500.0, 7000.0])
+        out = interpolate_channel_at_times(t_obs, vals, q_t, method=InterpolationMethod.LINEAR, max_gap_sec=2000.0)
+
+        assert np.isnan(out[0])  # before span
+        assert math.isclose(out[1], 10.0, abs_tol=1e-12)  # averaged duplicate
+        assert math.isclose(out[2], 15.0, abs_tol=1e-12)  # inside valid [0, 1000]
+        assert math.isclose(out[3], 20.0, abs_tol=1e-12)  # exact hit at gap start
+        assert np.isnan(out[4])  # strictly inside bad gap
+        assert math.isclose(out[5], 50.0, abs_tol=1e-12)  # exact hit at gap end
+        assert math.isclose(out[6], 55.0, abs_tol=1e-12)  # inside valid [5000, 6000]
+        assert np.isnan(out[7])  # after span
+
+    def test_single_sample_exact_match_only(self):
+        out = interpolate_channel_at_times([100.0], [42.5], [0.0, 100.0, 200.0])
+        assert np.isnan(out[0])
+        assert math.isclose(out[1], 42.5, abs_tol=1e-12)
+        assert np.isnan(out[2])

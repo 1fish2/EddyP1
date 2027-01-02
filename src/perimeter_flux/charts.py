@@ -9,7 +9,7 @@ with zero browser JSON errors.
 from __future__ import annotations
 
 import math
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Literal
 
 import altair as alt
@@ -159,6 +159,7 @@ def build_sensor_reliability_table(aligned_asvs_df: pl.DataFrame) -> pl.DataFram
     schema = pl.Schema(
         {
             "asv_id": pl.String,
+            "role": pl.String,
             "n_periods": pl.Int64,
             "n_flagged_periods": pl.Int64,
             "n_single_sensor_periods": pl.Int64,
@@ -172,12 +173,16 @@ def build_sensor_reliability_table(aligned_asvs_df: pl.DataFrame) -> pl.DataFram
     if real_df.height == 0:
         return pl.DataFrame(schema=schema)
 
+    if "is_rover" not in real_df.columns:
+        real_df = real_df.with_columns(pl.lit(False).alias("is_rover"))
+
     finite_diff = pl.when(pl.col("co2_sensor_diff_ppm").is_finite()).then(pl.col("co2_sensor_diff_ppm"))
     finite_const = pl.when(pl.col("wind_constancy").is_finite()).then(pl.col("wind_constancy"))
     is_single_sensor = pl.col("co2_1").is_finite() ^ pl.col("co2_2").is_finite()
     return (
         real_df.group_by("asv_id")
         .agg(
+            pl.when(pl.col("is_rover").any()).then(pl.lit("Rover")).otherwise(pl.lit("Station-Keeper")).alias("role"),
             pl.len().cast(pl.Int64).alias("n_periods"),
             pl.col("co2_sensor_flagged").sum().cast(pl.Int64).alias("n_flagged_periods"),
             is_single_sensor.sum().cast(pl.Int64).alias("n_single_sensor_periods"),
@@ -307,10 +312,17 @@ def build_polygon_flux_map(
     aligned_asvs_df: pl.DataFrame,
     hourly_df: pl.DataFrame,
     selected_period: datetime,
+    *,
+    rendezvous_df: pl.DataFrame | None = None,
 ) -> alt.LayerChart | alt.FacetChart:
-    """Build Panel 2: local EN (km) CCW convex hull, outward normals, wind vectors, and per-edge flux."""
+    """Build Panel 2: local EN (km) CCW convex hull, outward normals, wind vectors, rover trail, and per-edge flux."""
     edges_p = _sanitize_for_altair(edges_df.filter(pl.col("period_start") == selected_period))
-    asvs_p = _sanitize_for_altair(aligned_asvs_df.filter(pl.col("period_start") == selected_period))
+    aligned_with_rover = (
+        aligned_asvs_df
+        if "is_rover" in aligned_asvs_df.columns
+        else aligned_asvs_df.with_columns(pl.lit(False).alias("is_rover"))
+    )
+    asvs_p = _sanitize_for_altair(aligned_with_rover.filter(pl.col("period_start") == selected_period))
     hour_p = _sanitize_for_altair(hourly_df.filter(pl.col("period_start") == selected_period))
 
     if asvs_p.height == 0:
@@ -329,12 +341,26 @@ def build_polygon_flux_map(
             height=460,
         )
 
-    # Compute symmetric map bounds & vector arrow scale from ASV coordinates
-    xs = asvs_p["x_km"].drop_nulls()
-    ys = asvs_p["y_km"].drop_nulls()
+    rover_trail = _sanitize_for_altair(
+        aligned_with_rover.filter(pl.col("is_rover") & pl.col("x_km").is_finite() & pl.col("y_km").is_finite()).sort(
+            "period_start"
+        )
+    )
+
+    # Compute symmetric map bounds & vector arrow scale from ASV + rover coordinates
+    xs_all = (
+        pl.concat([asvs_p["x_km"], rover_trail["x_km"]]).drop_nulls()
+        if rover_trail.height > 0
+        else asvs_p["x_km"].drop_nulls()
+    )
+    ys_all = (
+        pl.concat([asvs_p["y_km"], rover_trail["y_km"]]).drop_nulls()
+        if rover_trail.height > 0
+        else asvs_p["y_km"].drop_nulls()
+    )
     max_extent = max(
-        float(xs.abs().to_numpy().max()) if xs.len() > 0 else 100.0,
-        float(ys.abs().to_numpy().max()) if ys.len() > 0 else 100.0,
+        float(xs_all.abs().to_numpy().max()) if xs_all.len() > 0 else 100.0,
+        float(ys_all.abs().to_numpy().max()) if ys_all.len() > 0 else 100.0,
         10.0,
     )
     pad = max_extent * 1.38
@@ -346,6 +372,17 @@ def build_polygon_flux_map(
     y_enc = alt.Y("y_km:Q", title="North (km)", scale=alt.Scale(domain=axis_domain))
 
     layers: list[alt.Chart] = []
+
+    if rover_trail.height >= 2:
+        layers.append(
+            alt.Chart(rover_trail)
+            .mark_line(color="#ff7f0e", strokeDash=[4, 3], strokeWidth=1.5, opacity=0.65)
+            .encode(
+                x=x_enc,
+                y=y_enc,
+                order="period_start:T",
+            )
+        )
 
     if edges_p.height > 0:
         flux_vals = edges_p["edge_outward_flux_tco2_hr"].drop_nulls()
@@ -459,14 +496,16 @@ def build_polygon_flux_map(
             )
             layers.append(edge_labels)
 
-    # Per-ASV wind arrows and ASV markers (distinguishing Hull vs Pseudo-ASV vs Interior)
-    role_domain = ["Hull", "Pseudo-ASV", "Interior"]
-    role_shapes = ["circle", "triangle-up", "diamond"]
-    role_fills = ["#111111", "#9467bd", "#e377c2"]
+    # Per-ASV wind arrows and ASV markers (distinguishing Hull vs Pseudo-ASV vs Interior vs Rover)
+    role_domain = ["Hull", "Pseudo-ASV", "Interior", "Rover"]
+    role_shapes = ["circle", "triangle-up", "diamond", "cross"]
+    role_fills = ["#111111", "#9467bd", "#e377c2", "#ff7f0e"]
 
     asvs_enriched = asvs_p.with_columns(
         pl.when(pl.col("asv_id").str.starts_with(PSEUDO_ASV_PREFIX))
         .then(pl.lit("Pseudo-ASV"))
+        .when(pl.col("is_rover"))
+        .then(pl.lit("Rover"))
         .when(pl.col("on_hull"))
         .then(pl.lit("Hull"))
         .otherwise(pl.lit("Interior"))
@@ -474,8 +513,61 @@ def build_polygon_flux_map(
         (pl.col("x_km") + pl.col("u_wind") * wind_scale_km_per_ms).alias("wx_end_km"),
         (pl.col("y_km") + pl.col("v_wind") * wind_scale_km_per_ms).alias("wy_end_km"),
         ((pl.arctan2(pl.col("u_wind"), pl.col("v_wind")) * (180.0 / math.pi)) % 360.0).alias("wind_angle_deg"),
-        pl.format("{} ({} ppm)", pl.col("asv_id"), pl.col("co2_ppm").round(2)).alias("asv_label"),
+        pl.when(pl.col("is_rover"))
+        .then(pl.format("{} [Rover] ({} ppm)", pl.col("asv_id"), pl.col("co2_ppm").round(2)))
+        .otherwise(pl.format("{} ({} ppm)", pl.col("asv_id"), pl.col("co2_ppm").round(2)))
+        .alias("asv_label"),
     )
+
+    # Highlight active rendezvous proximity links overlapping [selected_period, selected_period + 1 hr]
+    if rendezvous_df is not None and rendezvous_df.height > 0:
+        period_end = selected_period + timedelta(hours=1)
+        active_rdv = rendezvous_df.filter(
+            (pl.col("start_time") <= period_end) & (pl.col("end_time") >= selected_period)
+        )
+        if active_rdv.height > 0:
+            pos_by_id = {
+                str(r["asv_id"]): (r["x_km"], r["y_km"])
+                for r in asvs_p.iter_rows(named=True)
+                if r["x_km"] is not None and r["y_km"] is not None
+            }
+            link_rows: list[dict[str, object]] = []
+            for rdv_row in active_rdv.iter_rows(named=True):
+                sk_id = str(rdv_row["station_keeper_asv_id"])
+                rv_id = str(rdv_row["rover_asv_id"])
+                if sk_id in pos_by_id and rv_id in pos_by_id:
+                    sx, sy = pos_by_id[sk_id]
+                    rx, ry = pos_by_id[rv_id]
+                    link_rows.append(
+                        {
+                            "x1_km": sx,
+                            "y1_km": sy,
+                            "x2_km": rx,
+                            "y2_km": ry,
+                            "station_keeper_asv_id": sk_id,
+                            "rover_asv_id": rv_id,
+                            "min_distance_km": rdv_row["min_distance_km"],
+                            "mean_co2_diff_ppm": rdv_row["mean_co2_diff_ppm"],
+                        }
+                    )
+            if link_rows:
+                rdv_links_df = _sanitize_for_altair(pl.DataFrame(link_rows))
+                layers.append(
+                    alt.Chart(rdv_links_df)
+                    .mark_rule(color="#d62728", strokeDash=[5, 3], strokeWidth=2.5)
+                    .encode(
+                        x=alt.X("x1_km:Q", title="East (km)", scale=alt.Scale(domain=axis_domain)),
+                        y=alt.Y("y1_km:Q", title="North (km)", scale=alt.Scale(domain=axis_domain)),
+                        x2="x2_km:Q",
+                        y2="y2_km:Q",
+                        tooltip=[
+                            alt.Tooltip("station_keeper_asv_id:N", title="Station-Keeper"),
+                            alt.Tooltip("rover_asv_id:N", title="Rover"),
+                            alt.Tooltip("min_distance_km:Q", format=".2f", title="Min Distance (km)"),
+                            alt.Tooltip("mean_co2_diff_ppm:Q", format=".3f", title="Mean ΔCO₂ sk-rv (ppm)"),
+                        ],
+                    )
+                )
 
     real_wind_df = asvs_enriched.filter(~pl.col("asv_id").str.starts_with(PSEUDO_ASV_PREFIX))
     pseudo_wind_df = asvs_enriched.filter(pl.col("asv_id").str.starts_with(PSEUDO_ASV_PREFIX))

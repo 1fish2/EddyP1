@@ -250,7 +250,7 @@ Because it uses the 3D Euclidean chord between WGS 84 surface points (exact to <
 
 ### 4.4 MBLH & Meteorological Alignment
 
-The meteorological table (`timestamp`, `mblh_m`, optional `t_air_k`, `p_atm_pa`, `u_wind_ext`, `v_wind_ext`) is aligned onto the same $[t _ k,\thinspace t _ k + \Delta t)$ grid using the same interval-integral resampler (with gap guard), or matched directly via `as_of`/exact grid lookup when already provided on the $\Delta t$ grid.
+The meteorological table (`timestamp`, `mblh_m`, optional `t_air_k`, `p_atm_pa`, `u_wind_ext`, `v_wind_ext`) is aligned onto the same $[t _ k,\thinspace t _ k + \Delta t)$ grid using the same interval-integral resampler with its own wider gap guard $\Delta t _ {\text{met,max}}$ (`met_max_interp_gap`, default 12 hr so 4×/day 6-hourly series interpolate cleanly without loosening the 3 hr ASV gap guard), or matched directly when already provided on the $\Delta t$ grid. When `met_series` is omitted (`None`), a constant meteorological table is constructed using `default_mblh_m` (where $H _ {\text{MBL,0}} = 700.0$ m), `default_t_air_k` (293.15 K), and `default_p_atm_pa` (101,325 Pa).
 
 ---
 
@@ -553,6 +553,15 @@ $$
 $$
 
 The decay lag reflects the triangle's area-weighted upwind entry offset $\frac{2}{3}\bar{\tau} _ {\text{flux}}$ across all azimuths, while common-mode static bias $\bar{b} _ 0$ cancels identically and common-mode linear drift $\bar{\dot{b}} _ s = \bar{\dot{b}} / 86400$ injects $-\bar{\dot{b}} _ s \tau _ q$ per streamtube (closing to $A _ {\text{tri}}$ under flux-weighted integration).
+
+### 6.7 Full-Time Rover Exclusion, Rendezvous Detection & Output Bundle (`rendezvous.py`, `io.py`)
+
+When `ACPFConfig.rover_asv_id` resolves to a real ASV identifier (`"none"` returns no rover; `"auto"` requires at least 2 real ASVs and selects the alphabetically last ID when 3 or more are present; `"last"` and explicit IDs require at least 2 remaining station-keepers), the rover is **excluded from the perimeter hull and flux calculation**. Its resampled positions are projected into each period's station-keeper local ENU origin and appended to `aligned_asvs` with `on_hull = False` and `is_rover = True`.
+
+- **One-pass raw-timestamp rendezvous detection**: Evaluated at each unique sorted timestamp of the rover with finite sea-level coordinates. Each station-keeper's sea-level WGS 84 ECEF position (avoiding ±180° International Date Line and polar wrap discontinuities), reconciled CO₂, and horizontal wind `(u_wind, v_wind)` are interpolated to the rover's timestamps within `max_interp_gap`. Samples with sea-level chord distance $d \le d _ {\text{rdv,max}}$ (default 20 km) are grouped into contiguous intervals (splitting on excursions beyond 20 km or gaps exceeding `max_interp_gap`).
+- **Difference sign convention**: All rendezvous differences are reported as `station_keeper - rover`: `mean_co2_diff_ppm`, sample `std_co2_diff_ppm`, `mean_u_wind_diff_m_s`, `mean_v_wind_diff_m_s`, `mean_wind_speed_diff_m_s`, and wrap-safe circular-mean `mean_wind_dir_diff_deg` (using `atan2(v, u)` CCW from East, masked for calm winds).
+- **No-swap Rover Rendezvous benchmark**: `run_rover_rendezvous_bias_benchmark` (`uv run acpf-bias-benchmark`) compares 3-ASV (2 station-keepers + 1 rover; constant-geometry `TWO_ASV_EXTRAPOLATED` diamond) and 4-ASV (3 station-keepers + 1 rover; `STABLE` equilateral triangle) raw and rendezvous-calibrated (`r1_raw_3asv`, `r2_cal_3asv`, `r3_raw_4asv`, `r4_cal_4asv`) runs against the 3-ASV carousel.
+- **ACPF output bundle (`acpf-run`)**: Writes 5 CSV tables (`summary.csv`, `hourly.csv`, `rendezvous.csv`, `edges.csv`, `aligned_asvs.csv`) and one `<stem>.meta.json5` sidecar whose per-CSV manifests each carry a `"title"` field. Both `summary.csv` and `<stem>.meta.json5` report strict measured sums (`measured_cdr_tco2`, `measured_cdr_tco2_km2`) alongside duration-scaled totals (`duration_scaled_cdr_tco2`, `duration_scaled_cdr_tco2_km2`) using default `max_error_bar = TWO_ASV_EXTRAPOLATED`.
 
 ---
 

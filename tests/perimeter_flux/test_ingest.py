@@ -27,7 +27,7 @@ from perimeter_flux.ingest import (
     compose_dataset_url,
     enrich_wind_metrics,
     find_nearest_spatiotemporal,
-    process_dataset,
+    ingest_dataset,
     transform_asv_dataset,
 )
 
@@ -630,7 +630,7 @@ class TestTransformAsvDataset:
             transform_asv_dataset(_make_base_df(rows))
 
 
-class TestProcessDataset:
+class TestIngestDataset:
     """End-to-end ingestion test with mocked download stream and CSV round-trip."""
 
     def test_downloads_once_transforms_writes_concise_utc_csv_and_round_trips(self, tmp_path: Path, capsys):
@@ -657,7 +657,7 @@ class TestProcessDataset:
             patch("perimeter_flux.ingest.datetime") as mock_datetime,
         ):
             mock_datetime.now.return_value = fixed_time
-            df = process_dataset(url="https://example.com/raw.csv", output_csv_path=out_path)
+            df = ingest_dataset(url="https://example.com/raw.csv", output_csv_path=out_path)
 
         mock_fetch.assert_called_once_with("https://example.com/raw.csv")
         assert out_path.exists()
@@ -745,7 +745,7 @@ class TestProcessDataset:
         meta_path = tmp_path / "special.meta.json5"
 
         with patch("perimeter_flux.ingest.fetch_csv_bytes", return_value=fetch_result):
-            process_dataset(url="https://example.com/raw.csv", output_csv_path=out_path)
+            ingest_dataset(url="https://example.com/raw.csv", output_csv_path=out_path)
 
         meta_text = meta_path.read_text(encoding="utf-8")
         assert "Infinity" in meta_text

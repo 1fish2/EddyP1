@@ -53,6 +53,7 @@ To help readers from diverse scientific and engineering backgrounds read [acpf_m
 | $t _ {\text{up}}$ | `t_up` | s | Back-projected upwind hull entry timestamp $t _ {\text{mid},k} - \tau _ q$ for quadrature ray $q$. |
 | $\Delta t$ | `time_interval` | s | Duration of one aggregation step (named constant `DEFAULT_TIME_INTERVAL = timedelta(hours=1)`, i.e., 3600 s). |
 | $\Delta t _ {\text{gap,max}}$ | `max_interp_gap` | s | Maximum silence gap between consecutive raw observations of an ASV that may be bridged by interpolation (default $3\thinspace \Delta t$). |
+| $\Delta t _ {\text{met,max}}$ | `met_max_interp_gap` | s | Maximum silence gap between consecutive meteorological observations that may be bridged by interpolation (default 12 hr, supporting 4×/day series). |
 | $\tau _ {\text{adv}}$ | `advection_timescale_s` *(proposed)* | s (or hr) | Air-mass advective transit time across the eddy $(D _ {\text{eddy}} / s _ {\text{poly}})$. |
 | $\tau _ {\text{backfill}}$ | `startup_backfill_window` | s | Optional early-mission window $[t _ 0,\thinspace t _ 0 + \tau _ {\text{backfill}})$ averaged for diagnostic startup backfill (`None` by default for strict warm-up). |
 | $\tau _ {\text{camp}}$ | `campaign_duration_d` *(proposed)* | d | Total field measurement campaign duration on the eddy. |
@@ -189,6 +190,8 @@ To help readers from diverse scientific and engineering backgrounds read [acpf_m
 
 | Symbol | Code Identifier | Units | Default / Definition |
 | :--- | :--- | :--- | :--- |
+| $d _ {\text{rdv,max}}$ | `rendezvous_max_distance_m` | m | Maximum sea-level WGS 84 ECEF chord separation for rover rendezvous detection (default 20,000 m = 20 km). |
+| $H _ {\text{MBL,0}}$ | `default_mblh_m` | m | Fallback constant Marine Boundary Layer Height when `met_series` is omitted (default 700.0 m). |
 | $A _ {\min}$ | `min_hull_area_m2` | m² | 10⁶ m² (1 km²) minimum enclosing hull area to reject degenerate hulls. |
 | $Q _ {\text{iso,min}}$ | `min_hull_compactness` | 1 | 0.05 minimum Polsby-Popper compactness to reject nearly collinear slivers. |
 | $r _ {\text{const,min}}$ | `min_wind_constancy` | 1 | 0.80 minimum intra-period wind vector constancy before flagging unstable wind. |
@@ -200,6 +203,7 @@ To help readers from diverse scientific and engineering backgrounds read [acpf_m
 | $\Delta \theta _ {w,\max}$ | `max_wind_dir_change_deg` | deg (math: rad) | 30.0° maximum inter-period wind direction shift before flagging unstable wind. |
 | $\xi _ {\text{diam}}$ | `diamond_offset_ratio` | 1 | 0.5 perpendicular midpoint-to-pseudo-ASV offset ratio in `(0, 0.5]` relative to $d _ {12}$ (`DEFAULT_DIAMOND_OFFSET_RATIO`). |
 | — | `PSEUDO_ASV_PREFIX` | — | `"*"` reserved prefix identifying extrapolated pseudo-ASV names (`"*{id_1}-{id_2}"`). |
+| — | `rover_asv_id` | — | Full-time rover selector (`"none"`, `"auto"`, `"last"`, or explicit `asv_id`); library default `"none"`, CLI `acpf-run` default `"auto"`. |
 
 ---
 

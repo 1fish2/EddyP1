@@ -415,3 +415,58 @@ class TestSummaryTablesAndNotebookIntegrity:
         prev_pos = panel2_html.find(hour_prev_btn._id)
         next_pos = panel2_html.find(hour_next_btn._id)
         assert 0 <= slider_pos < prev_pos < next_pos
+
+
+class TestRoverVisualizationAndNotebook:
+    """Verify rover marker, trajectory trail, rendezvous links, role column, and notebook integration."""
+
+    def test_polygon_map_renders_rover_trail_and_rendezvous_link(self):
+        asv_df, met_df, _ = generate_scenario("rover_rendezvous")
+        res = compute_acpf(asv_df, met_df, config=ACPFConfig(rover_asv_id="auto"))
+        assert res.rover_asv_id == "Oshen4"
+        assert res.rendezvous.height >= 2
+
+        # Pick a period overlapping the first rendezvous interval (hour 0..3 near Oshen1)
+        rdv_period = res.hourly["period_start"][0]
+        poly_chart = build_polygon_flux_map(
+            res.edges,
+            res.aligned_asvs,
+            res.hourly,
+            selected_period=rdv_period,
+            rendezvous_df=res.rendezvous,
+        )
+        spec = _assert_valid_vegalite_json(poly_chart)
+        datasets_json = json.dumps(spec.get("datasets", {}))
+        assert "Rover" in datasets_json
+        assert "Oshen4" in datasets_json
+        assert "Hull" in datasets_json
+        assert "min_distance_km" in json.dumps(spec)
+
+        # Sensor reliability table exposes role column distinguishing Rover vs Station-Keeper
+        rel_table = build_sensor_reliability_table(res.aligned_asvs)
+        assert "role" in rel_table.columns
+        oshen4_role = rel_table.filter(pl.col("asv_id") == "Oshen4")["role"][0]
+        oshen1_role = rel_table.filter(pl.col("asv_id") == "Oshen1")["role"][0]
+        assert oshen4_role == "Rover"
+        assert oshen1_role == "Station-Keeper"
+
+    def test_notebook_includes_rover_controls_totals_and_runs_on_rover_scenario(self):
+        import importlib.util
+
+        repo_root = Path(__file__).parent.parent.parent
+        nb_path = repo_root / "notebooks" / "acpf_exploration.py"
+        source = nb_path.read_text(encoding="utf-8")
+        assert "rover_dropdown" in source
+        assert "summarize_acpf_totals" in source
+        assert "rendezvous" in source.lower()
+        assert source.count("mo.ui.altair_chart(") == source.count("legend_selection=False")
+
+        spec = importlib.util.spec_from_file_location("acpf_exploration_nb_rover", nb_path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        _, defs = module.app.run()
+        assert "rover_dropdown" in defs
+        assert "acpf_result" in defs
+        assert "totals" in defs
