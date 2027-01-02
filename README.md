@@ -49,6 +49,8 @@ The Atmospheric CO₂ Perimeter Flux (ACPF) method described in:
   install/update all the library and tool dependencies listed in `pyproject.toml`.
 * `uv sync --no-dev` # Create a production-only environment without dev dependencies.
 * Launching PyCharm should notice the virtual environment and offer to use it. If PyCharm is already running, click the Python Interpreter selector in the bottom-right status bar. Built-in PyCharm terminal windows will automatically activate the virtual environment.
+* `uv sync --upgrade-package numpy --upgrade-package numpy-typing-compat --upgrade-package scipy` # An example of upgrading interdependent version-locked transitive dependencies.
+* `uv sync --upgrade` # Upgrade all packages.
 
 ### Run Tests
 
@@ -61,9 +63,10 @@ The Atmospheric CO₂ Perimeter Flux (ACPF) method described in:
 * `uv run ruff format .` # Check Python code and fix formatting.
 * `uv run marimo check notebooks` # Check the notebooks.
 * `uv run rumdl check` # Lint-check markdown files.
+* `uv run pytest && uv run ruff check . && uv run ty check` # Verify after upgrading packages.
 * `./scripts/check_math.py` # Check the math expressions in Markdown files for portability.
 
-### Explore
+### Run, Explore
 
 * `uv run marimo run notebooks/acpf_exploration.py` # Run the ACPF-exploration Marimo notebook. Or run it in PyCharm, VS Code, or Antigravity IDE with the Marimo plugin.
   * View the outputs across 5 panels.
