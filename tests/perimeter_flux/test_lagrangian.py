@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import numpy as np
 import polars as pl
@@ -17,8 +18,15 @@ from perimeter_flux.config import (
     ErrorBar,
     FluxMethod,
 )
-from perimeter_flux.flux import co2_mass_per_ppm_kg_m3, effective_mblh_m
+from perimeter_flux.flux import PeriodFluxResult, co2_mass_per_ppm_kg_m3, effective_mblh_m
 from perimeter_flux.geodesy import local_en_to_latlon, project_latlon_to_local_en
+from perimeter_flux.lagrangian import (
+    PeriodHullCache,
+    ProjectedHull,
+    StepPointEvaluator,
+    StepSignedDistance,
+    signed_inward_distance,
+)
 from perimeter_flux.pipeline import compute_acpf, compute_acpf_from_aligned
 from perimeter_flux.sample_data import ACAPULCO_EDDY_VERTICES, IDL_EQUATOR_EDDY_VERTICES
 from perimeter_flux.synthetic import generate_scenario
@@ -526,3 +534,105 @@ class TestNonlinearFrontsCurvedWindsAndQAPropagation:
         valid = np.isfinite(post)
         assert np.count_nonzero(valid) >= 8
         assert np.all(post[valid] > 0.0)
+
+
+def _make_square_hull(half_width: float) -> ProjectedHull:
+    verts = np.array(
+        [[-half_width, -half_width], [half_width, -half_width], [half_width, half_width], [-half_width, half_width]],
+        dtype=np.float64,
+    )
+    edges_d = np.roll(verts, -1, axis=0) - verts
+    edges_len2 = np.sum(edges_d * edges_d, axis=1)
+    lengths = np.sqrt(edges_len2)
+    normals = np.column_stack((edges_d[:, 1] / lengths, -edges_d[:, 0] / lengths))
+    return ProjectedHull(
+        vertices_xy=verts,
+        edges_v0=verts,
+        edges_d=edges_d,
+        edges_len2=edges_len2,
+        normals=normals,
+        vertex_co2=np.full(4, 420.0, dtype=np.float64),
+        vertex_co2_flagged=np.zeros(4, dtype=bool),
+        is_extrapolated=False,
+    )
+
+
+class TestCallableHelpers:
+    """Focused tests for slotted callable helpers extracted from nested closures."""
+
+    def test_step_point_evaluator_linear_and_quadratic(self) -> None:
+        x_curr = np.array([10.0, 20.0], dtype=np.float64)
+        w_hi = np.array([2.0, 0.0], dtype=np.float64)
+        w_lo = np.array([4.0, -2.0], dtype=np.float64)
+        dw = w_lo - w_hi
+        w_bar = 0.5 * (w_hi + w_lo)
+        step_dt = 10.0
+
+        lin = StepPointEvaluator(x_curr, w_hi, dw, w_bar, step_dt, use_quadratic_grazing=False)
+        np.testing.assert_allclose(lin(0.5), x_curr - 5.0 * w_bar, atol=1e-12)
+
+        quad = StepPointEvaluator(x_curr, w_hi, dw, w_bar, step_dt, use_quadratic_grazing=True)
+        expected_quad = x_curr - step_dt * (0.5 * w_hi + 0.125 * dw)
+        np.testing.assert_allclose(quad(0.5), expected_quad, atol=1e-12)
+
+    def test_step_signed_distance_stationary_and_moving(self) -> None:
+        x_curr = np.array([0.0, 0.0], dtype=np.float64)
+        zero = np.zeros(2, dtype=np.float64)
+        pt_at = StepPointEvaluator(x_curr, zero, zero, zero, 1.0, use_quadratic_grazing=False)
+        hull_hi = _make_square_hull(10.0)
+        hull_lo = _make_square_hull(20.0)
+
+        stat = StepSignedDistance(pt_at, hull_hi, hull_lo, is_stationary=True)
+        assert math.isclose(stat(0.5), signed_inward_distance(x_curr, hull_hi), abs_tol=1e-12)
+
+        moving = StepSignedDistance(pt_at, hull_hi, hull_lo, is_stationary=False)
+        expected = 0.25 * signed_inward_distance(x_curr, hull_hi) + 0.75 * signed_inward_distance(x_curr, hull_lo)
+        assert math.isclose(moving(0.75), expected, abs_tol=1e-12)
+
+    def test_period_hull_cache_memoizes_and_isolates_instances(self) -> None:
+        def _make_period_result(origin_lat_deg: float, origin_lon_deg: float) -> PeriodFluxResult:
+            return PeriodFluxResult(
+                lateral_cdrr_tco2_hr=0.0,
+                lateral_cdrr_tco2_km2_hr=0.0,
+                error_bar=ErrorBar.STABLE,
+                n_asvs_total=0,
+                n_asvs_hull=0,
+                hull_start_asv_id=None,
+                origin_lat_deg=origin_lat_deg,
+                origin_lon_deg=origin_lon_deg,
+                hull_area_m2=1.0,
+                hull_perimeter_m=4.0,
+                hull_compactness=1.0,
+                mblh_m=1000.0,
+                effective_mblh_m=1000.0,
+                t_air_k=290.0,
+                p_atm_pa=101325.0,
+                box_mean_co2_ppm=420.0,
+                co2_ref_ppm=420.0,
+                mean_wind_u=1.0,
+                mean_wind_v=0.0,
+                mean_wind_speed_m_s=1.0,
+                wind_divergence_m2_s=0.0,
+                wind_constancy_min=1.0,
+                max_co2_sensor_diff_ppm=0.0,
+                flagged_co2_asv_ids=(),
+                max_asv_drift_speed_m_s=0.0,
+                edges=(),
+                asv_details=(),
+            )
+
+        r0 = _make_period_result(16.0, -100.0)
+        r1 = _make_period_result(16.1, -100.1)
+        sentinel_0 = _make_square_hull(5.0)
+        sentinel_1 = _make_square_hull(8.0)
+
+        with patch("perimeter_flux.lagrangian._project_hull_to_origin", side_effect=[sentinel_0, sentinel_1]) as mock_proj:
+            cache_a = PeriodHullCache([r0, r1], period_idx=0, period_result=r0)
+            cache_b = PeriodHullCache([r0, r1], period_idx=1, period_result=r1)
+
+            assert cache_a(0) is sentinel_0
+            assert cache_a(0) is sentinel_0
+            assert cache_b(0) is sentinel_1
+            assert mock_proj.call_count == 2
+            assert mock_proj.call_args_list[0].kwargs["is_same_origin"] is True
+            assert mock_proj.call_args_list[1].kwargs["is_same_origin"] is False

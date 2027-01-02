@@ -12,7 +12,7 @@ from __future__ import annotations
 import itertools
 import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from numpy.typing import NDArray
@@ -30,7 +30,7 @@ from perimeter_flux.geodesy import project_latlon_to_fixed_en
 
 
 @dataclass(frozen=True, slots=True)
-class _ProjectedHull:
+class ProjectedHull:
     """Convex-hull geometry and reconciled vertex CO2 projected into Period k's ENU frame."""
 
     vertices_xy: NDArray[np.float64]
@@ -41,6 +41,68 @@ class _ProjectedHull:
     vertex_co2: NDArray[np.float64]
     vertex_co2_flagged: NDArray[np.bool_]
     is_extrapolated: bool
+
+
+@dataclass(frozen=True, slots=True)
+class StepPointEvaluator:
+    """Evaluates a parcel's backward position within one integration step."""
+
+    x_curr: NDArray[np.float64]
+    w_hi: NDArray[np.float64]
+    dw: NDArray[np.float64]
+    w_bar: NDArray[np.float64]
+    step_dt: float
+    use_quadratic_grazing: bool
+
+    def __call__(self, alpha: float) -> NDArray[np.float64]:
+        if self.use_quadratic_grazing:
+            return self.x_curr - self.step_dt * (alpha * self.w_hi + (0.5 * alpha * alpha) * self.dw)
+        return self.x_curr - (alpha * self.step_dt) * self.w_bar
+
+
+@dataclass(frozen=True, slots=True)
+class StepSignedDistance:
+    """Evaluates linearly interpolated signed inward hull distance along a step."""
+
+    pt_at: StepPointEvaluator
+    hull_hi: ProjectedHull
+    hull_lo: ProjectedHull
+    is_stationary: bool
+
+    def __call__(self, alpha: float) -> float:
+        pt = self.pt_at(alpha)
+        if self.is_stationary:
+            return signed_inward_distance(pt, self.hull_hi)
+        return (1.0 - alpha) * signed_inward_distance(pt, self.hull_hi) + alpha * signed_inward_distance(
+            pt, self.hull_lo
+        )
+
+
+@dataclass(slots=True)
+class PeriodHullCache:
+    """Lazy per-period cache projecting historical hulls into period k's ENU frame."""
+
+    stage2_results: Sequence[PeriodFluxResult]
+    period_idx: int
+    period_result: PeriodFluxResult
+    _cache: dict[int, ProjectedHull | None] = field(default_factory=dict, init=False, repr=False)
+
+    def __call__(self, m_idx: int) -> ProjectedHull | None:
+        if m_idx not in self._cache:
+            r_m = self.stage2_results[m_idx]
+            same_origin = m_idx == self.period_idx or (
+                math.isfinite(r_m.origin_lat_deg)
+                and math.isfinite(r_m.origin_lon_deg)
+                and math.isclose(r_m.origin_lat_deg, self.period_result.origin_lat_deg, abs_tol=1e-12, rel_tol=0.0)
+                and math.isclose(r_m.origin_lon_deg, self.period_result.origin_lon_deg, abs_tol=1e-12, rel_tol=0.0)
+            )
+            self._cache[m_idx] = _project_hull_to_origin(
+                r_m,
+                self.period_result.origin_lat_deg,
+                self.period_result.origin_lon_deg,
+                is_same_origin=same_origin,
+            )
+        return self._cache[m_idx]
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,7 +188,7 @@ def compute_streamtube_quadrature_nodes(
     return np.concatenate(s_parts), np.concatenate(w_parts)
 
 
-def _signed_inward_distance(point_xy: NDArray[np.float64], hull: _ProjectedHull) -> float:
+def signed_inward_distance(point_xy: NDArray[np.float64], hull: ProjectedHull) -> float:
     """Return signed inward distance to convex hull boundary (>0 inside, 0 on edge, <0 outside)."""
     return float(np.min(-np.sum((point_xy - hull.edges_v0) * hull.normals, axis=1)))
 
@@ -134,7 +196,7 @@ def _signed_inward_distance(point_xy: NDArray[np.float64], hull: _ProjectedHull)
 def _ray_exit_distance_static(
     origin_xy: NDArray[np.float64],
     direction_xy: NDArray[np.float64],
-    hull: _ProjectedHull,
+    hull: ProjectedHull,
 ) -> float | None:
     """Closed-form time/distance parameter t >= 0 where origin + t * direction exits static convex hull."""
     dir_norm = math.hypot(float(direction_xy[0]), float(direction_xy[1]))
@@ -151,7 +213,7 @@ def _ray_exit_distance_static(
     return max(0.0, t_exit)
 
 
-def _eval_boundary_co2(point_xy: NDArray[np.float64], hull: _ProjectedHull) -> tuple[float, bool]:
+def _eval_boundary_co2(point_xy: NDArray[np.float64], hull: ProjectedHull) -> tuple[float, bool]:
     """Interpolate CO2 ppm and sensor-flag status along the nearest convex-hull boundary edge."""
     rel = point_xy - hull.edges_v0
     xi = np.clip(np.sum(rel * hull.edges_d, axis=1) / hull.edges_len2, 0.0, 1.0)
@@ -174,7 +236,7 @@ def _project_hull_to_origin(
     origin_lon_deg: float,
     *,
     is_same_origin: bool,
-) -> _ProjectedHull | None:
+) -> ProjectedHull | None:
     """Build Period m's CCW convex hull projected into Period k's shared ENU tangent plane."""
     if len(result.edges) == 0 or not math.isfinite(result.lateral_cdrr_tco2_hr):
         return None
@@ -198,7 +260,7 @@ def _project_hull_to_origin(
     normals = np.column_stack((edges_d[:, 1] / lengths, -edges_d[:, 0] / lengths))
     vertex_co2 = np.array([asv_map[vid].co2_ppm for vid in vertex_ids], dtype=np.float64)
     vertex_flagged = np.array([asv_map[vid].co2_sensor_flagged for vid in vertex_ids], dtype=bool)
-    return _ProjectedHull(
+    return ProjectedHull(
         vertices_xy=vertices_xy,
         edges_v0=vertices_xy,
         edges_d=edges_d,
@@ -220,7 +282,7 @@ def trace_parcel_back_trajectory(
     w_valid: NDArray[np.bool_],
     col_mass: NDArray[np.float64],
     base_error_bars: Sequence[ErrorBar],
-    get_hull: Callable[[int], _ProjectedHull | None],
+    get_hull: Callable[[int], ProjectedHull | None],
     valid_period_indices_in_backfill: Sequence[int],
     max_gap_sec: float,
     max_transit_sec: float,
@@ -253,8 +315,8 @@ def trace_parcel_back_trajectory(
         if step_dt <= 0.0 or step_dt > max_gap_sec:
             return ParcelTraceResult(status="gap")
 
-        hull_hi: _ProjectedHull | None = get_hull(m)
-        hull_lo: _ProjectedHull | None = get_hull(m - 1)
+        hull_hi: ProjectedHull | None = get_hull(m)
+        hull_lo: ProjectedHull | None = get_hull(m - 1)
         if hull_hi is None or hull_lo is None or not bool(w_valid[m]) or not bool(w_valid[m - 1]):
             return ParcelTraceResult(status="gap")
         if not (math.isfinite(float(col_mass[m])) and math.isfinite(float(col_mass[m - 1]))):
@@ -282,18 +344,7 @@ def trace_parcel_back_trajectory(
             hull_hi.vertices_xy, hull_lo.vertices_xy, atol=1e-9, rtol=0.0
         )
 
-        def _pt_at(
-            alpha: float,
-            _x: NDArray[np.float64] = x_curr,
-            _whi: NDArray[np.float64] = w_hi,
-            _dw: NDArray[np.float64] = dw,
-            _wbar: NDArray[np.float64] = w_bar,
-            _dt: float = step_dt,
-            _quad: bool = use_quadratic_grazing,
-        ) -> NDArray[np.float64]:
-            if _quad:
-                return _x - _dt * (alpha * _whi + (0.5 * alpha * alpha) * _dw)
-            return _x - (alpha * _dt) * _wbar
+        pt_at = StepPointEvaluator(x_curr, w_hi, dw, w_bar, step_dt, use_quadratic_grazing)
 
         if is_stationary and not use_quadratic_grazing:
             if w_bar_speed > MIN_WIND_SPEED_EPS:
@@ -301,17 +352,7 @@ def trace_parcel_back_trajectory(
                 if t_exit is not None and 0.0 <= t_exit <= alpha_max * step_dt + 1e-9:
                     alpha_star = min(alpha_max, max(0.0, t_exit / step_dt))
         else:
-
-            def _signed_at(
-                alpha: float,
-                _h_hi: _ProjectedHull = hull_hi,
-                _h_lo: _ProjectedHull = hull_lo,
-                _stat: bool = is_stationary,
-            ) -> float:
-                pt = _pt_at(alpha)
-                if _stat:
-                    return _signed_inward_distance(pt, _h_hi)
-                return (1.0 - alpha) * _signed_inward_distance(pt, _h_hi) + alpha * _signed_inward_distance(pt, _h_lo)
+            signed_at = StepSignedDistance(pt_at, hull_hi, hull_lo, is_stationary)
 
             a_peak = 0.0
             if use_quadratic_grazing:
@@ -326,7 +367,7 @@ def trace_parcel_back_trajectory(
                 a_probe = min(1e-6, 0.25 * alpha_max)
                 if a_peak > 0.0:
                     a_probe = min(a_probe, 0.5 * a_peak)
-                if _signed_at(a_probe) <= 0.0:
+                if signed_at(a_probe) <= 0.0:
                     exit_dir = -w_hi if use_quadratic_grazing else -w_bar
                     t_exit = _ray_exit_distance_static(x_curr, exit_dir, hull_hi)
                     if t_exit is not None and t_exit <= a_probe * step_dt:
@@ -350,31 +391,31 @@ def trace_parcel_back_trajectory(
                     for cand_a in checkpoints:
                         if cand_a <= prev_a:
                             continue
-                        if _signed_at(cand_a) <= 0.0:
+                        if signed_at(cand_a) <= 0.0:
                             lo = prev_a
                             hi = cand_a
                             for _ in range(44):
                                 mid = 0.5 * (lo + hi)
-                                if _signed_at(mid) > 0.0:
+                                if signed_at(mid) > 0.0:
                                     lo = mid
                                 else:
                                     hi = mid
                             alpha_star = hi
                             break
                         prev_a = cand_a
-                elif _signed_at(alpha_max) <= 0.0:
+                elif signed_at(alpha_max) <= 0.0:
                     lo = a_lo
                     hi = alpha_max
                     for _ in range(52):
                         mid = 0.5 * (lo + hi)
-                        if _signed_at(mid) > 0.0:
+                        if signed_at(mid) > 0.0:
                             lo = mid
                         else:
                             hi = mid
                     alpha_star = hi
 
         if alpha_star is not None:
-            x_exit = _pt_at(alpha_star)
+            x_exit = pt_at(alpha_star)
             tau_q = tau_acc + alpha_star * step_dt
             c_hi, f_hi = _eval_boundary_co2(x_exit, hull_hi)
             c_lo, f_lo = _eval_boundary_co2(x_exit, hull_lo)
@@ -407,7 +448,7 @@ def trace_parcel_back_trajectory(
         _note_period_flags(m - 1)
 
     # Reached midpoint of period 0 (t_mid[0]) while still inside hull[0]
-    hull_0: _ProjectedHull | None = get_hull(0)
+    hull_0: ProjectedHull | None = get_hull(0)
     if hull_0 is None or not bool(w_valid[0]) or not math.isfinite(float(col_mass[0])):
         return ParcelTraceResult(status="gap")
 
@@ -446,7 +487,7 @@ def trace_parcel_back_trajectory(
     c_samples: list[float] = []
     any_flagged = False
     for j in valid_period_indices_in_backfill:
-        hull_j: _ProjectedHull | None = get_hull(j)
+        hull_j: ProjectedHull | None = get_hull(j)
         if hull_j is None:
             continue
         c_j, f_j = _eval_boundary_co2(x_exit, hull_j)
@@ -556,32 +597,9 @@ def compute_lagrangian_flux_series(
             edge_outputs.append(nan_edges)
             continue
 
-        # Lazy per-period cache projecting historical hulls into Period k's ENU frame
-        projected_cache: dict[int, _ProjectedHull | None] = {}
+        get_hull = PeriodHullCache(stage2_results, k, r_k)
 
-        def _get_hull(
-            m_idx: int,
-            _k: int = k,
-            _rk: PeriodFluxResult = r_k,
-            _cache: dict[int, _ProjectedHull | None] = projected_cache,
-        ) -> _ProjectedHull | None:
-            if m_idx not in _cache:
-                r_m = stage2_results[m_idx]
-                same_origin = m_idx == _k or (
-                    math.isfinite(r_m.origin_lat_deg)
-                    and math.isfinite(r_m.origin_lon_deg)
-                    and math.isclose(r_m.origin_lat_deg, _rk.origin_lat_deg, abs_tol=1e-12, rel_tol=0.0)
-                    and math.isclose(r_m.origin_lon_deg, _rk.origin_lon_deg, abs_tol=1e-12, rel_tol=0.0)
-                )
-                _cache[m_idx] = _project_hull_to_origin(
-                    r_m,
-                    _rk.origin_lat_deg,
-                    _rk.origin_lon_deg,
-                    is_same_origin=same_origin,
-                )
-            return _cache[m_idx]
-
-        hull_k = _get_hull(k)
+        hull_k = get_hull(k)
         if hull_k is None:
             edge_outputs.append(nan_edges)
             continue
@@ -628,7 +646,7 @@ def compute_lagrangian_flux_series(
                     w_valid=w_valid,
                     col_mass=col_mass,
                     base_error_bars=base_error_bars,
-                    get_hull=_get_hull,
+                    get_hull=get_hull,
                     valid_period_indices_in_backfill=backfill_indices,
                     max_gap_sec=max_gap_sec,
                     max_transit_sec=max_transit_sec,

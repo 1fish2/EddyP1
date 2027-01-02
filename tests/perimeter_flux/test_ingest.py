@@ -262,7 +262,7 @@ class TestFindNearestSpatiotemporal:
         donor_t_hr_list.append(np.full(40, 12.0))
 
         donor_xyz = latlon_to_ecef(np.concatenate(donor_lats_list), np.concatenate(donor_lons_list))
-        donor_t_m = np.concatenate(donor_t_hr_list) * TIME_TO_METERS_PER_HOUR
+        donor_t_m: np.ndarray = np.concatenate(donor_t_hr_list) * TIME_TO_METERS_PER_HOUR
 
         query_lats = rng.uniform(13.0, 23.0, 100)
         query_lons = rng.uniform(-109.0, -97.0, 100)

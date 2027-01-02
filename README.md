@@ -79,13 +79,20 @@ The Atmospheric CO₂ Perimeter Flux (ACPF) method described in:
 
 ## Components TODO
 
+* Filter the CDR measurement time range (but not the rendezvous or warm-up data) by a manually-specified date-time range for "positioned at the eddy."
+* Output the Rover's data from scanning around the eddy.
+* Download and use MBLH data.
+* Get fine-grained wind data added to the mock ASV data or download it separately.
+  Adjust ASV wind data to the 10m RSS height (U_10) standard to approximate external wind measurements.
+* Get temperature (and maybe pressure) data added to the mock ASV data, then use it for CO2 sensor data compensation.
+* Use the rendezvous data to apply sensor bias correction retroactively.
+* Compare wind measurements during rendezvous.
+* Update/add ACPF visualizations: ASV paths, wind, CDRR, sensor temperature compensation, sensor bias correction, ...
+* When there are 3 station-keeper ASVs, extrapolate the triangle to a near-regular hexagon to get closer to the 2-ASV diamond and closer to a circle?
 * More test cases.
 * Compare interpolation methods.
-* Compare data from 2 sensors per buoy to look for sensor measurement problems. Use the sensor temperature reading to detect out-of-spec conditions (such as soaked with water)? Experiment with how to handle discrepancies.
-* Design visualizations/animations to make it clear how this method measures CDR (CO₂ removal rate), how well the paired CO2 sensors track either other and nearby sensors, and more. Also how CDR responds to changing conditions like shifting winds, barometric pressure, and air temperature.
-* Discard or interpolate across problematic time intervals like a nearby passing diesel ship or rapid wind direction change.
-* Simulate sensor data for testing the visualization and the computation, including handling bad sensor values and temporary situations.
+* Use the sensor temperature reading to detect out-of-spec conditions (such as soaked with water)?
+* Design visualizations/animations to make it clear how this method measures CDR (CO₂ removal rate); how CDR responds to changing conditions like shifting winds, barometric pressure, and air temperature; and more.
 * Data of various types from various satellites become available with different delay times. Some sources provide less accurate "near real time" data within days, then provide more accurate data after more days or weeks.
-* Filter measurement noise.
-* Estimate the error bars.
-* Test the case of a passing diesel ship with a CO₂ plume.
+* Filter/smooth measurement noise.
+* More nuanced error bars.

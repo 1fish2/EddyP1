@@ -286,9 +286,9 @@ def interpolate_channel_at_times(
         result[exact] = v_unique[0]
         return result
 
-    t0 = float(t_unique[0])
-    t_rel = t_unique - t0
-    q_rel = q_raw - t0
+    t0: float = float(t_unique[0])
+    t_rel: NDArray[np.float64] = t_unique - t0
+    q_rel: NDArray[np.float64] = q_raw - t0
 
     in_span = np.isfinite(q_rel) & (q_rel >= 0.0) & (q_rel <= t_rel[-1])
     if not np.any(in_span):

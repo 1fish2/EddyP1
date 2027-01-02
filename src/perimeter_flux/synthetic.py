@@ -900,7 +900,7 @@ def _scenario_rover_rendezvous(
     p2 = xy_tri[2]
     p_center = np.array([0.0, 0.0], dtype=np.float64)
     p_beyond = 1.25 * p1
-    waypoints = [
+    waypoints: list[tuple[float, NDArray[np.float64]]] = [
         (0.0, p0),
         (4.0, p0),
         (12.0, p_center),
@@ -910,9 +910,10 @@ def _scenario_rover_rendezvous(
         (38.0, p2),
         (48.0, p2),
     ]
-    wp_t = np.array([w[0] * 3600.0 for w in waypoints], dtype=np.float64)
-    wp_x = np.array([float(w[1][0]) for w in waypoints], dtype=np.float64)
-    wp_y = np.array([float(w[1][1]) for w in waypoints], dtype=np.float64)
+    wp_t = np.array([t_hr * 3600.0 for t_hr, _ in waypoints], dtype=np.float64)
+    wp_xy = np.array([pt for _, pt in waypoints], dtype=np.float64)
+    wp_x = wp_xy[:, 0]
+    wp_y = wp_xy[:, 1]
 
     rx = np.interp(times_sec, wp_t, wp_x)
     ry = np.interp(times_sec, wp_t, wp_y)
