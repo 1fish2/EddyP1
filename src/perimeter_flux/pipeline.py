@@ -101,6 +101,43 @@ _HOURLY_SCHEMA = pl.Schema(
         "max_asv_drift_speed_m_s": pl.Float64,
     }
 )
+"""Schema for ``ACPFResult.hourly`` (one row per discrete aggregation period ``[t_k, t_k + dt)``).
+
+Fields:
+    period_start (Datetime[us, UTC]): Start timestamp of the aggregation period.
+    lateral_cdrr_tco2_hr (Float64): Horizontal perimeter-flux CDRR before column storage [tCO2 hr^-1; + = ocean uptake].
+    storage_flux_tco2_hr (Float64): Eulerian column storage flux (``COLUMN_STORAGE`` mode only; NaN in WTT) [tCO2 hr^-1].
+    net_cdrr_tco2_hr (Float64): Net surface CDRR via configured ``FluxMethod`` [tCO2 hr^-1; + = ocean uptake].
+    lateral_cdrr_tco2_km2_hr (Float64): Areal lateral CDRR per unit enclosed hull area [tCO2 km^-2 hr^-1].
+    net_cdrr_tco2_km2_hr (Float64): Areal net surface CDRR per unit enclosed hull area [tCO2 km^-2 hr^-1].
+    mean_transit_hours (Float64): Flux-weighted mean Lagrangian parcel wind-travel time across downwind streamtubes [hr].
+    max_transit_hours (Float64): Maximum parcel back-trajectory wind-travel time in the period [hr].
+    is_startup_backfilled (Boolean): True if any streamtube used early-mission startup backfill instead of upwind hull entry [bool].
+    error_bar (Enum[ErrorBar]): Worst-severity ordered QA classification for the period [categorical].
+    n_asvs_total (Int64): Count of real valid station-keeper ASVs in the period [count].
+    n_asvs_hull (Int64): Count of perimeter hull vertices (4 with 2 ``*`` pseudo-ASVs under diamond extrapolation) [count].
+    hull_start_asv_id (String): Alphabetically smallest real ``asv_id`` on the CCW hull (vertex 0) [identifier].
+    hull_area_km2 (Float64): Enclosed 2D convex-hull (or extrapolated diamond) area [km^2].
+    hull_perimeter_km (Float64): Total CCW hull perimeter length [km].
+    hull_compactness (Float64): Polsby-Popper isoperimetric quotient ``4*pi*A / L^2`` in (0, 1] [dimensionless].
+    mblh_m (Float64): Marine Boundary Layer Height input for the period [m].
+    effective_mblh_m (Float64): Hydrostatic density-weighted effective MBL column height ``H_eff`` [m].
+    t_air_k (Float64): Near-surface air temperature [K].
+    p_atm_pa (Float64): Surface barometric pressure [Pa].
+    box_mean_co2_ppm (Float64): Spatial arithmetic mean dry-air CO2 across valid station-keepers [ppm].
+    co2_ref_ppm (Float64): Reference hull-mean background dry-air CO2 subtracted before edge flux multiplication [ppm].
+    mean_wind_u (Float64): Polygon-mean eastward wind velocity component (flow toward East) [m s^-1].
+    mean_wind_v (Float64): Polygon-mean northward wind velocity component (flow toward North) [m s^-1].
+    mean_wind_speed_m_s (Float64): Magnitude of the polygon-mean wind vector ``hypot(mean_wind_u, mean_wind_v)`` [m s^-1].
+    wind_divergence_m2_s (Float64): Discrete horizontal wind divergence around the hull using local edge winds [m^2 s^-1].
+    wind_constancy_min (Float64): Minimum intra-period wind vector constancy ``||w_bar||_2 / s_bar`` across ASVs [dimensionless, 0..1].
+    wind_dir_delta_deg (Float64): Wrap-safe inter-period wind heading shift from period ``k-1`` to ``k`` in (-180, 180] [deg].
+    wind_speed_rel_delta (Float64): Relative inter-period wind speed change ``(s_k - s_{k-1}) / s_k`` [dimensionless fraction].
+    mblh_rel_delta (Float64): Relative inter-period MBLH change ``(H_k - H_{k-1}) / H_k`` [dimensionless fraction].
+    max_co2_sensor_diff_ppm (Float64): Maximum absolute dual-sensor CO2 discrepancy ``|co2_1 - co2_2|`` across ASVs [ppm].
+    n_co2_flagged_asvs (Int64): Count of ASVs exceeding ``max_co2_sensor_diff_ppm`` [count].
+    max_asv_drift_speed_m_s (Float64): Maximum inter-period horizontal ground/drift speed across station-keepers [m s^-1].
+"""
 
 _EDGES_SCHEMA = pl.Schema(
     {
@@ -128,6 +165,32 @@ _EDGES_SCHEMA = pl.Schema(
         "edge_upwind_co2_ppm": pl.Float64,
     }
 )
+"""Schema for ``ACPFResult.edges`` (one row per CCW hull edge per period).
+
+Fields:
+    period_start (Datetime[us, UTC]): Start timestamp of the aggregation period.
+    edge_idx (Int64): Zero-based CCW edge index from ``hull_start_asv_id`` [index].
+    start_asv_id (String): Identifier of the edge start vertex (``*`` prefix for pseudo-ASVs) [identifier].
+    end_asv_id (String): Identifier of the edge end vertex (``*`` prefix for pseudo-ASVs) [identifier].
+    x1_km (Float64): Edge start local East coordinate relative to period ENU origin [km].
+    y1_km (Float64): Edge start local North coordinate relative to period ENU origin [km].
+    x2_km (Float64): Edge end local East coordinate relative to period ENU origin [km].
+    y2_km (Float64): Edge end local North coordinate relative to period ENU origin [km].
+    mid_x_km (Float64): Edge midpoint local East coordinate [km].
+    mid_y_km (Float64): Edge midpoint local North coordinate [km].
+    normal_x (Float64): East component of the outward-pointing unit normal vector [dimensionless].
+    normal_y (Float64): North component of the outward-pointing unit normal vector [dimensionless].
+    edge_length_km (Float64): Euclidean length of the hull edge [km].
+    edge_co2_ppm (Float64): Mean dry-air CO2 mole fraction along the edge [ppm].
+    edge_co2_anomaly_ppm (Float64): Edge CO2 minus period reference ``co2_ref_ppm`` [ppm].
+    edge_wind_u (Float64): Effective eastward wind component on the edge (selected by ``WindMode``) [m s^-1].
+    edge_wind_v (Float64): Effective northward wind component on the edge (selected by ``WindMode``) [m s^-1].
+    wind_dot_normal_m_s (Float64): Outward normal wind projection ``w_e . n_e`` (+ = downwind outflow) [m s^-1].
+    edge_outward_flux_tco2_hr (Float64): Outward lateral CO2 mass flux across the edge (+ = leaving polygon) [tCO2 hr^-1].
+    lagrangian_cdrr_tco2_hr (Float64): Edge Lagrangian WTT drawdown CDRR contribution (NaN on upwind edges) [tCO2 hr^-1].
+    edge_mean_transit_hours (Float64): Flux-weighted mean parcel wind-travel time exiting this edge [hr].
+    edge_upwind_co2_ppm (Float64): Flux-weighted mean upwind hull-entry dry-air CO2 paired with this edge [ppm].
+"""
 
 _ALIGNED_ASVS_SCHEMA = pl.Schema(
     {
@@ -150,6 +213,27 @@ _ALIGNED_ASVS_SCHEMA = pl.Schema(
         "asv_drift_speed_m_s": pl.Float64,
     }
 )
+"""Schema for ``ACPFResult.aligned_asvs`` (per-period station-keepers, pseudo-ASVs, and optional rover).
+
+Fields:
+    period_start (Datetime[us, UTC]): Start timestamp of the aggregation period.
+    asv_id (String): Platform identifier (``*`` prefix marks extrapolated diamond pseudo-ASVs) [identifier].
+    latitude (Float64): Period-averaged geodetic latitude (North positive) [deg].
+    longitude (Float64): Period-averaged geodetic longitude (East positive) [deg].
+    x_km (Float64): Local East coordinate relative to the period's station-keeper ENU origin [km].
+    y_km (Float64): Local North coordinate relative to the period's station-keeper ENU origin [km].
+    on_hull (Boolean): True if this ASV is a vertex of the period's perimeter polygon [bool].
+    is_rover (Boolean): True if this row is the excluded full-time rover ASV [bool].
+    co2_1 (Float64): Period-averaged dry-air CO2 mole fraction from sensor 1 [ppm].
+    co2_2 (Float64): Period-averaged dry-air CO2 mole fraction from optional sensor 2 (NaN if absent) [ppm].
+    co2_ppm (Float64): Reconciled dry-air CO2 mole fraction (mean when both sensors finite) [ppm].
+    co2_sensor_diff_ppm (Float64): Absolute dual-sensor discrepancy ``|co2_1 - co2_2|`` (NaN for single sensor) [ppm].
+    co2_sensor_flagged (Boolean): True if ``co2_sensor_diff_ppm > max_co2_sensor_diff_ppm`` [bool].
+    u_wind (Float64): Period-averaged eastward wind velocity component (flow toward East) [m s^-1].
+    v_wind (Float64): Period-averaged northward wind velocity component (flow toward North) [m s^-1].
+    wind_constancy (Float64): Intra-period wind vector constancy ``||w_bar||_2 / s_bar`` [dimensionless, 0..1].
+    asv_drift_speed_m_s (Float64): Inter-period horizontal ground/drift speed between adjacent periods [m s^-1].
+"""
 
 _TOTALS_SCHEMA = pl.Schema(
     {
@@ -173,6 +257,28 @@ _TOTALS_SCHEMA = pl.Schema(
         "max_error_bar": pl.String,
     }
 )
+"""Schema for the 1-row campaign summary DataFrame returned by ``summarize_acpf_totals``.
+
+Fields:
+    start_time (Datetime[us, UTC]): Start of the first period in the campaign.
+    end_time (Datetime[us, UTC]): End of the last period (``last period_start + time_interval``).
+    n_periods_total (Int64): Total number of aggregation periods [count].
+    n_periods_valid (Int64): Count of periods passing ``error_bar <= max_error_bar`` with finite net CDRR [count].
+    total_duration_hours (Float64): Total campaign span ``n_periods_total * dt`` [hr].
+    valid_duration_hours (Float64): Cumulative valid measurement duration ``n_periods_valid * dt`` [hr].
+    coverage_pct (Float64): Percentage of periods with valid net CDRR [percent, 0..100].
+    measured_cdr_tco2 (Float64): Strict cumulative CDR summed over valid periods only [tCO2].
+    measured_cdr_tco2_km2 (Float64): Strict cumulative areal CDR summed over valid periods only [tCO2 km^-2].
+    duration_scaled_cdr_tco2 (Float64): Mean valid net CDRR multiplied by ``total_duration_hours`` [tCO2].
+    duration_scaled_cdr_tco2_km2 (Float64): Mean valid areal net CDRR multiplied by ``total_duration_hours`` [tCO2 km^-2].
+    mean_net_cdrr_tco2_hr (Float64): Arithmetic mean net CDRR across valid periods [tCO2 hr^-1].
+    mean_net_cdrr_tco2_km2_hr (Float64): Arithmetic mean areal net CDRR across valid periods [tCO2 km^-2 hr^-1].
+    mean_hull_area_km2 (Float64): Mean finite enclosed hull area across all periods [km^2].
+    n_stable_periods (Int64): Count of periods classified ``ErrorBar.STABLE`` [count].
+    n_two_asv_extrapolated_periods (Int64): Count of periods classified ``ErrorBar.TWO_ASV_EXTRAPOLATED`` [count].
+    n_rendezvous (Int64): Count of detected rover rendezvous intervals [count].
+    max_error_bar (String): Maximum ``ErrorBar`` value allowed in valid totals [enum string].
+"""
 
 _WINDOW_SUMMARY_SCHEMA = pl.Schema(
     {
@@ -186,6 +292,18 @@ _WINDOW_SUMMARY_SCHEMA = pl.Schema(
         "worst_error_bar": ERROR_BAR_DTYPE,
     }
 )
+"""Schema for the trailing rolling-window summary DataFrame returned by ``summarize_window``.
+
+Fields:
+    period_start (Datetime[us, UTC]): Trailing window end-period start timestamp.
+    n_periods_total (Int64): Total periods inside the trailing window ``(t - window_duration, t]`` [count].
+    n_periods_valid (Int64): Valid periods meeting ``error_bar <= max_error_bar`` with finite lateral flux [count].
+    mean_lateral_cdrr_tco2_hr (Float64): Mean lateral CDRR across valid window periods [tCO2 hr^-1].
+    mean_storage_flux_tco2_hr (Float64): Mean Eulerian storage flux across valid window periods [tCO2 hr^-1].
+    mean_net_cdrr_tco2_hr (Float64): Mean net surface CDRR across valid window periods [tCO2 hr^-1].
+    mean_net_cdrr_tco2_km2_hr (Float64): Mean areal net surface CDRR across valid window periods [tCO2 km^-2 hr^-1].
+    worst_error_bar (Enum[ErrorBar]): Worst-severity ``ErrorBar`` across all periods in the window [categorical].
+"""
 
 
 _METRICS_SCHEMA = pl.Schema(
@@ -204,6 +322,22 @@ _METRICS_SCHEMA = pl.Schema(
         "mean_bias_tco2_hr": pl.Float64,
     }
 )
+"""Schema for ``MethodComparisonResult.metrics_df`` returned by ``compare_flux_methods``.
+
+Fields:
+    scope (String): Evaluation window scope (``"post_warmup"`` or ``"full_duration"``) [label].
+    method (String): Estimator label (``"wind_travel_time"``, ``"wind_travel_time_backfill"``, ``"column_storage"``, ``"lateral_only"``) [label].
+    n_hours (Int64): Total hours in the evaluation scope [hr / count].
+    n_valid_hours (Int64): Hours with finite estimated CDRR in scope [hr / count].
+    n_backfilled_hours (Int64): Hours using startup backfill in scope [hr / count].
+    total_cdrr_tco2 (Float64): Scope-scaled cumulative estimated CDR [tCO2].
+    ground_truth_total_tco2 (Float64): Scope-scaled cumulative ground-truth CDR (NaN if omitted) [tCO2].
+    total_cdr_error_tco2 (Float64): Cumulative CDR error (estimated minus ground truth) [tCO2].
+    total_cdr_error_pct (Float64): Relative cumulative CDR error [percent].
+    rmse_tco2_hr (Float64): Root-mean-square error of hourly CDRR vs. ground truth [tCO2 hr^-1].
+    mae_tco2_hr (Float64): Mean absolute error of hourly CDRR vs. ground truth [tCO2 hr^-1].
+    mean_bias_tco2_hr (Float64): Mean signed error (estimated minus ground truth) [tCO2 hr^-1].
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,10 +345,15 @@ class ACPFResult:
     """Multi-period ACPF output bundle of flat, Altair-ready Polars DataFrames."""
 
     hourly: pl.DataFrame
+    """Per-period flux, geometry, meteorology, and QA table (schema: ``_HOURLY_SCHEMA``)."""
     edges: pl.DataFrame
+    """Per-period CCW convex-hull edge geometry, wind, and flux table (schema: ``_EDGES_SCHEMA``)."""
     aligned_asvs: pl.DataFrame
+    """Per-period aligned station-keepers, pseudo-ASVs, and optional rover (schema: ``_ALIGNED_ASVS_SCHEMA``)."""
     rendezvous: pl.DataFrame = field(default_factory=lambda: pl.DataFrame(schema=RENDEZVOUS_SCHEMA))
+    """Detected rover-to-station-keeper rendezvous intervals (schema: ``RENDEZVOUS_SCHEMA``)."""
     rover_asv_id: str | None = None
+    """Resolved full-time rover ``asv_id``, or ``None`` when no rover is configured."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,17 +361,29 @@ class MethodBenchmarkMetrics:
     """Summary accuracy and cumulative CDR metrics for one method and scope."""
 
     scope: str
+    """Evaluation window scope (``"post_warmup"`` or ``"full_duration"``)."""
     method: str
+    """Flux estimator label."""
     n_hours: int
+    """Total hours in the evaluation scope [hr / count]."""
     n_valid_hours: int
+    """Hours with finite estimated CDRR in scope [hr / count]."""
     n_backfilled_hours: int
+    """Hours using startup backfill in scope [hr / count]."""
     total_cdrr_tco2: float
+    """Scope-scaled cumulative estimated CDR [tCO2]."""
     ground_truth_total_tco2: float
+    """Scope-scaled cumulative ground-truth CDR [tCO2]."""
     total_cdr_error_tco2: float
+    """Cumulative CDR error (estimated minus ground truth) [tCO2]."""
     total_cdr_error_pct: float
+    """Relative cumulative CDR error [percent]."""
     rmse_tco2_hr: float
+    """Root-mean-square error of hourly CDRR vs. ground truth [tCO2 hr^-1]."""
     mae_tco2_hr: float
+    """Mean absolute error of hourly CDRR vs. ground truth [tCO2 hr^-1]."""
     mean_bias_tco2_hr: float
+    """Mean signed error (estimated minus ground truth) [tCO2 hr^-1]."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,10 +391,15 @@ class MethodComparisonResult:
     """Side-by-side comparison of strict WTT, backfilled WTT, and column-storage ACPF."""
 
     wtt_strict: ACPFResult
+    """ACPF result using ``FluxMethod.WIND_TRAVEL_TIME`` with strict warm-up."""
     wtt_backfill: ACPFResult
+    """ACPF result using ``FluxMethod.WIND_TRAVEL_TIME`` with startup backfill enabled."""
     column_storage: ACPFResult
+    """ACPF result using ``FluxMethod.COLUMN_STORAGE``."""
     ground_truth: pl.DataFrame | None
+    """Optional hourly ground-truth DataFrame aligned on ``period_start`` (``expected_cdrr_tco2_hr`` [tCO2 hr^-1])."""
     metrics_df: pl.DataFrame
+    """Scope-by-method accuracy and cumulative CDR comparison table (schema: ``_METRICS_SCHEMA``)."""
 
 
 def _normalize_ts_col(df: pl.DataFrame, col: str) -> pl.DataFrame:

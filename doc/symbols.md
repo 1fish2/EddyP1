@@ -246,3 +246,315 @@ Symbols below characterize ocean surface carbonate chemistry and air-sea gas exc
 | $k _ {\text{gas}}$ | `gas_transfer_velocity_m_s` *(proposed)* | m s⁻¹ (or cm hr⁻¹) | Air-sea CO₂ gas transfer (piston) velocity, scaling approximately quadratically with 10 m wind speed $U _ {10}$. |
 | $p\text{CO} _ {2,\text{sea}},\thinspace p\text{CO} _ {2,\text{air}}$ | `pco2_sea_uatm`, `pco2_air_uatm` *(proposed)* | μatm | Partial pressure of CO₂ in surface seawater and near-surface air; $\Delta p\text{CO} _ 2 = p\text{CO} _ {2,\text{sea}} - p\text{CO} _ {2,\text{air}}$. |
 | $\mathrm{RF}$ | `revelle_factor` *(proposed)* | 1 | Ocean carbonate Revelle buffer factor $(\partial \ln p\text{CO} _ 2 / \partial \ln \text{DIC} \approx 8\text{–}14)$. |
+
+---
+
+## 8. DataFrame Schemas
+
+Canonical column definitions and units for all Polars DataFrames produced or consumed by `src/perimeter_flux/`. These mirror the schema docstrings in the Python modules.
+
+### 8.1 `ACPFResult.hourly` (`pipeline._HOURLY_SCHEMA`)
+
+One row per discrete aggregation period covering `[t_k, t_k + Δt)`.
+
+| Column | Polars Dtype | Units | Description |
+| :--- | :--- | :--- | :--- |
+| `period_start` | `Datetime("us", "UTC")` | UTC timestamp | Start timestamp of the aggregation period. |
+| `lateral_cdrr_tco2_hr` | `Float64` | tCO₂ hr⁻¹ | Horizontal perimeter-flux CDRR before column storage (positive = ocean uptake). |
+| `storage_flux_tco2_hr` | `Float64` | tCO₂ hr⁻¹ | Eulerian column storage flux (`COLUMN_STORAGE` mode only; `NaN` in WTT). |
+| `net_cdrr_tco2_hr` | `Float64` | tCO₂ hr⁻¹ | Net surface CDRR via configured `FluxMethod` (positive = ocean uptake). |
+| `lateral_cdrr_tco2_km2_hr` | `Float64` | tCO₂ km⁻² hr⁻¹ | Areal lateral CDRR per unit enclosed hull area. |
+| `net_cdrr_tco2_km2_hr` | `Float64` | tCO₂ km⁻² hr⁻¹ | Areal net surface CDRR per unit enclosed hull area. |
+| `mean_transit_hours` | `Float64` | hr | Flux-weighted mean Lagrangian parcel wind-travel time across downwind streamtubes. |
+| `max_transit_hours` | `Float64` | hr | Maximum parcel back-trajectory wind-travel time in the period. |
+| `is_startup_backfilled` | `Boolean` | bool | `True` if any streamtube used early-mission startup backfill instead of upwind hull entry. |
+| `error_bar` | `Enum(ErrorBar)` | categorical | Worst-severity ordered QA classification for the period. |
+| `n_asvs_total` | `Int64` | count | Count of real valid station-keeper ASVs in the period. |
+| `n_asvs_hull` | `Int64` | count | Count of perimeter hull vertices (4 with 2 `*` pseudo-ASVs under diamond extrapolation). |
+| `hull_start_asv_id` | `String` | identifier | Alphabetically smallest real `asv_id` on the CCW hull (vertex 0). |
+| `hull_area_km2` | `Float64` | km² | Enclosed 2D convex-hull (or extrapolated diamond) area. |
+| `hull_perimeter_km` | `Float64` | km | Total CCW hull perimeter length. |
+| `hull_compactness` | `Float64` | 1 | Polsby-Popper isoperimetric quotient `4πA / L²` in `(0, 1]`. |
+| `mblh_m` | `Float64` | m | Marine Boundary Layer Height input for the period. |
+| `effective_mblh_m` | `Float64` | m | Hydrostatic density-weighted effective MBL column height `H_eff`. |
+| `t_air_k` | `Float64` | K | Near-surface air temperature. |
+| `p_atm_pa` | `Float64` | Pa | Surface barometric pressure. |
+| `box_mean_co2_ppm` | `Float64` | ppm | Spatial arithmetic mean dry-air CO₂ across valid station-keepers. |
+| `co2_ref_ppm` | `Float64` | ppm | Reference hull-mean background dry-air CO₂ subtracted before edge flux multiplication. |
+| `mean_wind_u` | `Float64` | m s⁻¹ | Polygon-mean eastward wind velocity component (flow toward East). |
+| `mean_wind_v` | `Float64` | m s⁻¹ | Polygon-mean northward wind velocity component (flow toward North). |
+| `mean_wind_speed_m_s` | `Float64` | m s⁻¹ | Magnitude of the polygon-mean wind vector `hypot(mean_wind_u, mean_wind_v)`. |
+| `wind_divergence_m2_s` | `Float64` | m² s⁻¹ | Discrete horizontal wind divergence around the hull using local edge winds. |
+| `wind_constancy_min` | `Float64` | 1 | Minimum intra-period wind vector constancy `‖w_bar‖₂ / s_bar` across ASVs (`0..1`). |
+| `wind_dir_delta_deg` | `Float64` | deg | Wrap-safe inter-period wind heading shift from period `k-1` to `k` in `(-180, 180]`. |
+| `wind_speed_rel_delta` | `Float64` | 1 | Relative inter-period wind speed change `(s_k - s_{k-1}) / s_k`. |
+| `mblh_rel_delta` | `Float64` | 1 | Relative inter-period MBLH change `(H_k - H_{k-1}) / H_k`. |
+| `max_co2_sensor_diff_ppm` | `Float64` | ppm | Maximum absolute dual-sensor CO₂ discrepancy `|co2_1 - co2_2|` across ASVs. |
+| `n_co2_flagged_asvs` | `Int64` | count | Count of ASVs exceeding `max_co2_sensor_diff_ppm`. |
+| `max_asv_drift_speed_m_s` | `Float64` | m s⁻¹ | Maximum inter-period horizontal ground/drift speed across station-keepers. |
+
+### 8.2 `ACPFResult.edges` (`pipeline._EDGES_SCHEMA`)
+
+One row per CCW convex-hull edge per period.
+
+| Column | Polars Dtype | Units | Description |
+| :--- | :--- | :--- | :--- |
+| `period_start` | `Datetime("us", "UTC")` | UTC timestamp | Start timestamp of the aggregation period. |
+| `edge_idx` | `Int64` | index | Zero-based CCW edge index from `hull_start_asv_id`. |
+| `start_asv_id` | `String` | identifier | Identifier of the edge start vertex (`*` prefix for pseudo-ASVs). |
+| `end_asv_id` | `String` | identifier | Identifier of the edge end vertex (`*` prefix for pseudo-ASVs). |
+| `x1_km` | `Float64` | km | Edge start local East coordinate relative to period ENU origin. |
+| `y1_km` | `Float64` | km | Edge start local North coordinate relative to period ENU origin. |
+| `x2_km` | `Float64` | km | Edge end local East coordinate relative to period ENU origin. |
+| `y2_km` | `Float64` | km | Edge end local North coordinate relative to period ENU origin. |
+| `mid_x_km` | `Float64` | km | Edge midpoint local East coordinate. |
+| `mid_y_km` | `Float64` | km | Edge midpoint local North coordinate. |
+| `normal_x` | `Float64` | 1 | East component of the outward-pointing unit normal vector. |
+| `normal_y` | `Float64` | 1 | North component of the outward-pointing unit normal vector. |
+| `edge_length_km` | `Float64` | km | Euclidean length of the hull edge. |
+| `edge_co2_ppm` | `Float64` | ppm | Mean dry-air CO₂ mole fraction along the edge. |
+| `edge_co2_anomaly_ppm` | `Float64` | ppm | Edge CO₂ minus period reference `co2_ref_ppm`. |
+| `edge_wind_u` | `Float64` | m s⁻¹ | Effective eastward wind component on the edge (selected by `WindMode`). |
+| `edge_wind_v` | `Float64` | m s⁻¹ | Effective northward wind component on the edge (selected by `WindMode`). |
+| `wind_dot_normal_m_s` | `Float64` | m s⁻¹ | Outward normal wind projection `w_e · n_e` (positive = downwind outflow). |
+| `edge_outward_flux_tco2_hr` | `Float64` | tCO₂ hr⁻¹ | Outward lateral CO₂ mass flux across the edge (positive = leaving polygon). |
+| `lagrangian_cdrr_tco2_hr` | `Float64` | tCO₂ hr⁻¹ | Edge Lagrangian WTT drawdown CDRR contribution (`NaN` on upwind edges). |
+| `edge_mean_transit_hours` | `Float64` | hr | Flux-weighted mean parcel wind-travel time exiting this edge. |
+| `edge_upwind_co2_ppm` | `Float64` | ppm | Flux-weighted mean upwind hull-entry dry-air CO₂ paired with this edge. |
+
+### 8.3 `ACPFResult.aligned_asvs` (`pipeline._ALIGNED_ASVS_SCHEMA`)
+
+Per-period aligned station-keepers, pseudo-ASVs, and optional full-time rover.
+
+| Column | Polars Dtype | Units | Description |
+| :--- | :--- | :--- | :--- |
+| `period_start` | `Datetime("us", "UTC")` | UTC timestamp | Start timestamp of the aggregation period. |
+| `asv_id` | `String` | identifier | Platform identifier (`*` prefix marks extrapolated diamond pseudo-ASVs). |
+| `latitude` | `Float64` | deg | Period-averaged geodetic latitude (North positive). |
+| `longitude` | `Float64` | deg | Period-averaged geodetic longitude (East positive). |
+| `x_km` | `Float64` | km | Local East coordinate relative to the period's station-keeper ENU origin. |
+| `y_km` | `Float64` | km | Local North coordinate relative to the period's station-keeper ENU origin. |
+| `on_hull` | `Boolean` | bool | `True` if this ASV is a vertex of the period's perimeter polygon. |
+| `is_rover` | `Boolean` | bool | `True` if this row is the excluded full-time rover ASV. |
+| `co2_1` | `Float64` | ppm | Period-averaged dry-air CO₂ mole fraction from sensor 1. |
+| `co2_2` | `Float64` | ppm | Period-averaged dry-air CO₂ mole fraction from optional sensor 2 (`NaN` if absent). |
+| `co2_ppm` | `Float64` | ppm | Reconciled dry-air CO₂ mole fraction (mean when both sensors finite). |
+| `co2_sensor_diff_ppm` | `Float64` | ppm | Absolute dual-sensor discrepancy `|co2_1 - co2_2|` (`NaN` for single sensor). |
+| `co2_sensor_flagged` | `Boolean` | bool | `True` if `co2_sensor_diff_ppm > max_co2_sensor_diff_ppm`. |
+| `u_wind` | `Float64` | m s⁻¹ | Period-averaged eastward wind velocity component (flow toward East). |
+| `v_wind` | `Float64` | m s⁻¹ | Period-averaged northward wind velocity component (flow toward North). |
+| `wind_constancy` | `Float64` | 1 | Intra-period wind vector constancy `‖w_bar‖₂ / s_bar` (`0..1`). |
+| `asv_drift_speed_m_s` | `Float64` | m s⁻¹ | Inter-period horizontal ground/drift speed between adjacent periods. |
+
+### 8.4 `ACPFResult.rendezvous` (`rendezvous.RENDEZVOUS_SCHEMA`)
+
+Contiguous rover rendezvous intervals. All reported differences follow the sign convention `station_keeper - rover`.
+
+| Column | Polars Dtype | Units | Description |
+| :--- | :--- | :--- | :--- |
+| `station_keeper_asv_id` | `String` | identifier | Identifier of the station-keeper ASV. |
+| `rover_asv_id` | `String` | identifier | Identifier of the full-time rover ASV. |
+| `start_time` | `Datetime("us", "UTC")` | UTC timestamp | Start timestamp of the contiguous rendezvous interval. |
+| `end_time` | `Datetime("us", "UTC")` | UTC timestamp | End timestamp of the contiguous rendezvous interval. |
+| `duration_hours` | `Float64` | hr | Elapsed duration `end_time - start_time`. |
+| `n_samples` | `Int64` | count | Number of raw rover timestamps within `rendezvous_max_distance_m`. |
+| `min_distance_km` | `Float64` | km | Minimum sea-level WGS 84 ECEF chord separation. |
+| `mean_distance_km` | `Float64` | km | Mean sea-level WGS 84 ECEF chord separation. |
+| `mean_co2_diff_ppm` | `Float64` | ppm | Mean reconciled dry-air CO₂ difference (station-keeper minus rover). |
+| `std_co2_diff_ppm` | `Float64` | ppm | Sample std. dev. of dry-air CO₂ difference during the rendezvous. |
+| `mean_u_wind_diff_m_s` | `Float64` | m s⁻¹ | Mean eastward wind difference (station-keeper minus rover). |
+| `mean_v_wind_diff_m_s` | `Float64` | m s⁻¹ | Mean northward wind difference (station-keeper minus rover). |
+| `mean_wind_speed_diff_m_s` | `Float64` | m s⁻¹ | Mean scalar wind speed difference (station-keeper minus rover). |
+| `mean_wind_dir_diff_deg` | `Float64` | deg | Circular mean wind heading difference in `(-180, 180]`. |
+
+### 8.5 Campaign Totals (`pipeline._TOTALS_SCHEMA`)
+
+One-row campaign summary returned by `summarize_acpf_totals`.
+
+| Column | Polars Dtype | Units | Description |
+| :--- | :--- | :--- | :--- |
+| `start_time` | `Datetime("us", "UTC")` | UTC timestamp | Start of the first period in the campaign. |
+| `end_time` | `Datetime("us", "UTC")` | UTC timestamp | End of the last period (`last period_start + time_interval`). |
+| `n_periods_total` | `Int64` | count | Total number of aggregation periods. |
+| `n_periods_valid` | `Int64` | count | Count of periods passing `error_bar <= max_error_bar` with finite net CDRR. |
+| `total_duration_hours` | `Float64` | hr | Total campaign span `n_periods_total * Δt`. |
+| `valid_duration_hours` | `Float64` | hr | Cumulative valid measurement duration `n_periods_valid * Δt`. |
+| `coverage_pct` | `Float64` | % | Percentage of periods with valid net CDRR (`0..100`). |
+| `measured_cdr_tco2` | `Float64` | tCO₂ | Strict cumulative CDR summed over valid periods only. |
+| `measured_cdr_tco2_km2` | `Float64` | tCO₂ km⁻² | Strict cumulative areal CDR summed over valid periods only. |
+| `duration_scaled_cdr_tco2` | `Float64` | tCO₂ | Mean valid net CDRR multiplied by `total_duration_hours`. |
+| `duration_scaled_cdr_tco2_km2` | `Float64` | tCO₂ km⁻² | Mean valid areal net CDRR multiplied by `total_duration_hours`. |
+| `mean_net_cdrr_tco2_hr` | `Float64` | tCO₂ hr⁻¹ | Arithmetic mean net CDRR across valid periods. |
+| `mean_net_cdrr_tco2_km2_hr` | `Float64` | tCO₂ km⁻² hr⁻¹ | Arithmetic mean areal net CDRR across valid periods. |
+| `mean_hull_area_km2` | `Float64` | km² | Mean finite enclosed hull area across all periods. |
+| `n_stable_periods` | `Int64` | count | Count of periods classified `ErrorBar.STABLE`. |
+| `n_two_asv_extrapolated_periods` | `Int64` | count | Count of periods classified `ErrorBar.TWO_ASV_EXTRAPOLATED`. |
+| `n_rendezvous` | `Int64` | count | Count of detected rover rendezvous intervals. |
+| `max_error_bar` | `String` | enum string | Maximum `ErrorBar` value allowed in valid totals. |
+
+### 8.6 Rolling-Window Summary (`pipeline._WINDOW_SUMMARY_SCHEMA`)
+
+Trailing rolling-window summary returned by `summarize_window`.
+
+| Column | Polars Dtype | Units | Description |
+| :--- | :--- | :--- | :--- |
+| `period_start` | `Datetime("us", "UTC")` | UTC timestamp | Trailing window end-period start timestamp. |
+| `n_periods_total` | `Int64` | count | Total periods inside the trailing window `(t - τ_win, t]`. |
+| `n_periods_valid` | `Int64` | count | Valid periods meeting `error_bar <= max_error_bar` with finite lateral flux. |
+| `mean_lateral_cdrr_tco2_hr` | `Float64` | tCO₂ hr⁻¹ | Mean lateral CDRR across valid window periods. |
+| `mean_storage_flux_tco2_hr` | `Float64` | tCO₂ hr⁻¹ | Mean Eulerian storage flux across valid window periods. |
+| `mean_net_cdrr_tco2_hr` | `Float64` | tCO₂ hr⁻¹ | Mean net surface CDRR across valid window periods. |
+| `mean_net_cdrr_tco2_km2_hr` | `Float64` | tCO₂ km⁻² hr⁻¹ | Mean areal net surface CDRR across valid window periods. |
+| `worst_error_bar` | `Enum(ErrorBar)` | categorical | Worst-severity `ErrorBar` across all periods in the window. |
+
+### 8.7 `MethodComparisonResult.metrics_df` (`pipeline._METRICS_SCHEMA`)
+
+Scope-by-method accuracy comparison returned by `compare_flux_methods`.
+
+| Column | Polars Dtype | Units | Description |
+| :--- | :--- | :--- | :--- |
+| `scope` | `String` | label | Evaluation window scope (`"post_warmup"` or `"full_duration"`). |
+| `method` | `String` | label | Estimator label (`"wind_travel_time"`, `"wind_travel_time_backfill"`, `"column_storage"`, `"lateral_only"`). |
+| `n_hours` | `Int64` | hr (count) | Total hours in the evaluation scope. |
+| `n_valid_hours` | `Int64` | hr (count) | Hours with finite estimated CDRR in scope. |
+| `n_backfilled_hours` | `Int64` | hr (count) | Hours using startup backfill in scope. |
+| `total_cdrr_tco2` | `Float64` | tCO₂ | Scope-scaled cumulative estimated CDR. |
+| `ground_truth_total_tco2` | `Float64` | tCO₂ | Scope-scaled cumulative ground-truth CDR (`NaN` if omitted). |
+| `total_cdr_error_tco2` | `Float64` | tCO₂ | Cumulative CDR error (estimated minus ground truth). |
+| `total_cdr_error_pct` | `Float64` | % | Relative cumulative CDR error. |
+| `rmse_tco2_hr` | `Float64` | tCO₂ hr⁻¹ | Root-mean-square error of hourly CDRR vs. ground truth. |
+| `mae_tco2_hr` | `Float64` | tCO₂ hr⁻¹ | Mean absolute error of hourly CDRR vs. ground truth. |
+| `mean_bias_tco2_hr` | `Float64` | tCO₂ hr⁻¹ | Mean signed error (estimated minus ground truth). |
+
+### 8.8 Stage 1 Aligned ASV Telemetry (`resample._ALIGNED_ASV_SCHEMA`)
+
+Output of `resample_asv_telemetry`.
+
+| Column | Polars Dtype | Units | Description |
+| :--- | :--- | :--- | :--- |
+| `period_start` | `Datetime("us", "UTC")` | UTC timestamp | Start timestamp of the aggregation period `[t_k, t_k + Δt)`. |
+| `asv_id` | `String` | identifier | Platform identifier. |
+| `ecef_x_m` | `Float64` | m | Sea-level WGS 84 ECEF X coordinate. |
+| `ecef_y_m` | `Float64` | m | Sea-level WGS 84 ECEF Y coordinate. |
+| `ecef_z_m` | `Float64` | m | Sea-level WGS 84 ECEF Z coordinate. |
+| `latitude` | `Float64` | deg | Geodetic latitude of the sea-level ECEF position (North positive). |
+| `longitude` | `Float64` | deg | Geodetic longitude of the sea-level ECEF position (East positive). |
+| `u_wind` | `Float64` | m s⁻¹ | Time-weighted period-averaged eastward wind component (flow toward East). |
+| `v_wind` | `Float64` | m s⁻¹ | Time-weighted period-averaged northward wind component (flow toward North). |
+| `wind_constancy` | `Float64` | 1 | Intra-period wind vector constancy `‖w_bar‖₂ / s_bar` (`0..1`). |
+| `co2_1` | `Float64` | ppm | Time-weighted period-averaged dry-air CO₂ mole fraction from sensor 1. |
+| `co2_2` | `Float64` | ppm | Time-weighted period-averaged dry-air CO₂ mole fraction from optional sensor 2. |
+| `asv_drift_speed_m_s` | `Float64` | m s⁻¹ | Inter-period horizontal ground/drift speed between adjacent periods. |
+
+### 8.9 Stage 1 Aligned Meteorological Series (`resample.resample_met_series`)
+
+Output of `resample_met_series`.
+
+| Column | Polars Dtype | Units | Description |
+| :--- | :--- | :--- | :--- |
+| `period_start` | `Datetime("us", "UTC")` | UTC timestamp | Start timestamp of the aggregation period. |
+| `mblh_m` | `Float64` | m | Marine Boundary Layer Height. |
+| `t_air_k` | `Float64` *(optional)* | K | Near-surface air temperature. |
+| `p_atm_pa` | `Float64` *(optional)* | Pa | Surface barometric pressure. |
+| `u_wind_ext` | `Float64` *(optional)* | m s⁻¹ | External uniform eastward wind component. |
+| `v_wind_ext` | `Float64` *(optional)* | m s⁻¹ | External uniform northward wind component. |
+
+### 8.10 Raw Asynchronous ASV Input (`simulator._ASV_SCHEMA`, `synthetic._ASV_SCHEMA`)
+
+Raw telemetry input schema for synthetic and simulated ASV datasets.
+
+| Column | Polars Dtype | Units | Description |
+| :--- | :--- | :--- | :--- |
+| `asv_id` | `String` | identifier | Platform identifier. |
+| `timestamp` | `Datetime("us", "UTC")` | UTC timestamp | Observation UTC timestamp. |
+| `latitude` | `Float64` | deg | Geodetic latitude (North positive). |
+| `longitude` | `Float64` | deg | Geodetic longitude (East positive). |
+| `co2_1` | `Float64` | ppm | Sensor 1 dry-air CO₂ mole fraction. |
+| `co2_2` | `Float64` | ppm | Optional sensor 2 dry-air CO₂ mole fraction. |
+| `u_wind` | `Float64` | m s⁻¹ | Eastward horizontal wind component (flow toward East). |
+| `v_wind` | `Float64` | m s⁻¹ | Northward horizontal wind component (flow toward North). |
+
+### 8.11 Raw Meteorological Input (`simulator._MET_SCHEMA`, `synthetic._MET_SCHEMA`)
+
+Raw meteorological time-series input schema for synthetic and simulated datasets.
+
+| Column | Polars Dtype | Units | Description |
+| :--- | :--- | :--- | :--- |
+| `timestamp` | `Datetime("us", "UTC")` | UTC timestamp | Observation UTC timestamp. |
+| `mblh_m` | `Float64` | m | Marine Boundary Layer Height. |
+| `t_air_k` | `Float64` | K | Near-surface air temperature. |
+| `p_atm_pa` | `Float64` | Pa | Surface barometric pressure. |
+
+### 8.12 Benchmark Ground-Truth Tables
+
+#### Multiday Simulator Ground Truth (`simulator._GT_SCHEMA`)
+
+| Column | Polars Dtype | Units | Description |
+| :--- | :--- | :--- | :--- |
+| `period_start` | `Datetime("us", "UTC")` | UTC timestamp | Start timestamp of the hourly period. |
+| `expected_cdrr_tco2_hr` | `Float64` | tCO₂ hr⁻¹ | True enclosed ocean CO₂ uptake rate (positive = ocean uptake). |
+| `ship_emission_inside_tco2_hr` | `Float64` | tCO₂ hr⁻¹ | True diesel ship exhaust emitted inside the hull. |
+
+#### Carousel Ground Truth (`synthetic._CAROUSEL_GT_SCHEMA`)
+
+| Column | Polars Dtype | Units | Description |
+| :--- | :--- | :--- | :--- |
+| `period_start` | `Datetime("us", "UTC")` | UTC timestamp | Start timestamp of the hourly period. |
+| `expected_cdrr_tco2_hr` | `Float64` | tCO₂ hr⁻¹ | Analytical ocean CO₂ uptake rate. |
+
+#### Rover Ground Truth (`synthetic._ROVER_GT_SCHEMA`)
+
+| Column | Polars Dtype | Units | Description |
+| :--- | :--- | :--- | :--- |
+| `period_start` | `Datetime("us", "UTC")` | UTC timestamp | Start timestamp of the hourly period. |
+| `expected_cdrr_tco2_km2_hr` | `Float64` | tCO₂ km⁻² hr⁻¹ | Analytical areal ocean CO₂ uptake density. |
+
+### 8.13 Carousel & Rover Benchmark Metrics
+
+#### 3-ASV Carousel Benchmark (`synthetic._CAROUSEL_BENCHMARK_SCHEMA`)
+
+| Column | Polars Dtype | Units | Description |
+| :--- | :--- | :--- | :--- |
+| `env` | `String` | label | Environmental forcing case label. |
+| `bias` | `String` | label | Sensor bias/drift case label. |
+| `pos` | `String` | label | Positioning/rotation mode label (`p1_static`, `p2_step120`, `p3_cont360`). |
+| `total_cdr_tco2` | `Float64` | tCO₂ | Cumulative estimated CDR over the benchmark. |
+| `cdr_err_pct` | `Float64` | % | Relative cumulative CDR error vs. ground truth. |
+| `rmse_tco2_hr` | `Float64` | tCO₂ hr⁻¹ | Root-mean-square error of hourly CDRR. |
+| `mean_bias_tco2_hr` | `Float64` | tCO₂ hr⁻¹ | Mean signed hourly CDRR error (estimated minus truth). |
+| `err_vs_p1_ratio` | `Float64` | 1 | Ratio of RMSE to the static `p1_static` baseline. |
+| `err_drift_slope_tco2_hr_day` | `Float64` | tCO₂ hr⁻¹ d⁻¹ | Linear temporal slope of hourly CDRR error. |
+| `wtt_lag_visible` | `String` | label | Diagnostic indicator of analytical WTT transit lag. |
+
+#### 4-ASV Rover Rendezvous Benchmark (`synthetic._ROVER_BENCHMARK_SCHEMA`)
+
+| Column | Polars Dtype | Units | Description |
+| :--- | :--- | :--- | :--- |
+| `env` | `String` | label | Environmental forcing case label. |
+| `bias` | `String` | label | Sensor bias/drift case label. |
+| `pos` | `String` | label | Positioning/calibration mode label. |
+| `cdr_err_pct` | `Float64` | % | Relative cumulative areal CDR error vs. ground truth. |
+| `areal_rmse_tco2_km2_hr` | `Float64` | tCO₂ km⁻² hr⁻¹ | Root-mean-square error of hourly areal CDRR. |
+| `areal_mean_bias_tco2_km2_hr` | `Float64` | tCO₂ km⁻² hr⁻¹ | Mean signed hourly areal CDRR error. |
+| `rmse_vs_p1_ratio` | `Float64` | 1 | Ratio of areal RMSE to carousel `p1_static`. |
+| `rmse_vs_p2_ratio` | `Float64` | 1 | Ratio of areal RMSE to carousel `p2_step120`. |
+| `valid_hours` | `Int64` | hr (count) | Count of valid evaluated hourly periods. |
+| `n_rendezvous` | `Int64` | count | Count of detected rover rendezvous intervals. |
+| `hull_3asv_hours` | `Int64` | hr (count) | Hours with a 3-ASV real convex hull. |
+| `diamond_2asv_hours` | `Int64` | hr (count) | Hours using 2-ASV diamond extrapolation. |
+
+### 8.14 Sensor Reliability Summary (`charts.build_sensor_reliability_table`)
+
+Per-ASV CO₂ sensor reliability summary table (real ASVs only).
+
+| Column | Polars Dtype | Units | Description |
+| :--- | :--- | :--- | :--- |
+| `asv_id` | `String` | identifier | Real platform identifier. |
+| `role` | `String` | label | `"Rover"` or `"Station-Keeper"`. |
+| `n_periods` | `Int64` | count | Total aligned periods for this ASV. |
+| `n_flagged_periods` | `Int64` | count | Periods with `co2_sensor_flagged == True`. |
+| `n_single_sensor_periods` | `Int64` | count | Periods with exactly one finite CO₂ sensor. |
+| `max_finite_diff_ppm` | `Float64` | ppm | Maximum finite `|co2_1 - co2_2|`. |
+| `mean_finite_diff_ppm` | `Float64` | ppm | Mean finite `|co2_1 - co2_2|`. |
+| `mean_wind_constancy` | `Float64` | 1 | Mean finite intra-period wind vector constancy (`0..1`). |
+| `pct_on_hull` | `Float64` | % | Percentage of periods on the perimeter hull (`0..100`). |

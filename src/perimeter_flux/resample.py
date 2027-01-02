@@ -76,6 +76,23 @@ _ALIGNED_ASV_SCHEMA = pl.Schema(
         "asv_drift_speed_m_s": pl.Float64,
     }
 )
+"""Schema for Stage 1 aligned ASV telemetry returned by ``resample_asv_telemetry``.
+
+Fields:
+    period_start (Datetime[us, UTC]): Start timestamp of the aggregation period ``[t_k, t_k + dt)``.
+    asv_id (String): Platform identifier [identifier].
+    ecef_x_m (Float64): Sea-level WGS 84 ECEF X coordinate [m].
+    ecef_y_m (Float64): Sea-level WGS 84 ECEF Y coordinate [m].
+    ecef_z_m (Float64): Sea-level WGS 84 ECEF Z coordinate [m].
+    latitude (Float64): Geodetic latitude of the sea-level ECEF position (North positive) [deg].
+    longitude (Float64): Geodetic longitude of the sea-level ECEF position (East positive) [deg].
+    u_wind (Float64): Time-weighted period-averaged eastward wind component (flow toward East) [m s^-1].
+    v_wind (Float64): Time-weighted period-averaged northward wind component (flow toward North) [m s^-1].
+    wind_constancy (Float64): Intra-period wind vector constancy ``||w_bar||_2 / s_bar`` [dimensionless, 0..1].
+    co2_1 (Float64): Time-weighted period-averaged dry-air CO2 mole fraction from sensor 1 [ppm].
+    co2_2 (Float64): Time-weighted period-averaged dry-air CO2 mole fraction from optional sensor 2 [ppm].
+    asv_drift_speed_m_s (Float64): Inter-period horizontal ground/drift speed between adjacent periods [m s^-1].
+"""
 
 
 def _to_utc_us_series(series: pl.Series, name: str | None = None) -> pl.Series:
@@ -472,6 +489,14 @@ def resample_met_series(
     period grid covering all requested ``period_starts``; otherwise aligns every
     channel via ``interval_average_channel`` with the configured interpolant and
     ``met_max_interp_gap`` guard (doc/acpf_math.md Section 4.4).
+
+    Output columns:
+        period_start (Datetime[us, UTC]): Start timestamp of the aggregation period.
+        mblh_m (Float64): Marine Boundary Layer Height [m].
+        t_air_k (Float64, optional): Near-surface air temperature [K].
+        p_atm_pa (Float64, optional): Surface barometric pressure [Pa].
+        u_wind_ext (Float64, optional): External uniform eastward wind component [m s^-1].
+        v_wind_ext (Float64, optional): External uniform northward wind component [m s^-1].
     """
     for req in ("timestamp", "mblh_m"):
         if req not in met_df.columns:

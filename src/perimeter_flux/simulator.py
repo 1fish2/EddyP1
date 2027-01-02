@@ -46,6 +46,18 @@ _ASV_SCHEMA = pl.Schema(
         "v_wind": pl.Float64,
     }
 )
+"""Schema for simulated raw asynchronous ASV telemetry.
+
+Fields:
+    asv_id (String): Platform identifier [identifier].
+    timestamp (Datetime[us, UTC]): Observation UTC timestamp.
+    latitude (Float64): Geodetic latitude (North positive) [deg].
+    longitude (Float64): Geodetic longitude (East positive) [deg].
+    co2_1 (Float64): Sensor 1 dry-air CO2 mole fraction [ppm].
+    co2_2 (Float64): Optional sensor 2 dry-air CO2 mole fraction [ppm].
+    u_wind (Float64): Eastward horizontal wind component (flow toward East) [m s^-1].
+    v_wind (Float64): Northward horizontal wind component (flow toward North) [m s^-1].
+"""
 
 _MET_SCHEMA = pl.Schema(
     {
@@ -55,6 +67,14 @@ _MET_SCHEMA = pl.Schema(
         "p_atm_pa": pl.Float64,
     }
 )
+"""Schema for simulated meteorological time series.
+
+Fields:
+    timestamp (Datetime[us, UTC]): Observation UTC timestamp.
+    mblh_m (Float64): Marine Boundary Layer Height [m].
+    t_air_k (Float64): Near-surface air temperature [K].
+    p_atm_pa (Float64): Surface barometric pressure [Pa].
+"""
 
 _GT_SCHEMA = pl.Schema(
     {
@@ -63,6 +83,13 @@ _GT_SCHEMA = pl.Schema(
         "ship_emission_inside_tco2_hr": pl.Float64,
     }
 )
+"""Schema for hourly ground-truth output from ``simulate_multiday_eddy_benchmark``.
+
+Fields:
+    period_start (Datetime[us, UTC]): Start timestamp of the hourly period.
+    expected_cdrr_tco2_hr (Float64): True enclosed ocean CO2 uptake rate [tCO2 hr^-1; + = ocean uptake].
+    ship_emission_inside_tco2_hr (Float64): True diesel ship exhaust emitted inside the hull [tCO2 hr^-1].
+"""
 
 
 def _wind_uv_at(t_sec: float) -> tuple[float, float, float]:

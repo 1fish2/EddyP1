@@ -155,7 +155,19 @@ def compute_kpis(
 
 
 def build_sensor_reliability_table(aligned_asvs_df: pl.DataFrame) -> pl.DataFrame:
-    """Build a per-ASV CO2 sensor reliability summary table (real ASVs only)."""
+    """Build a per-ASV CO2 sensor reliability summary table (real ASVs only).
+
+    Output columns:
+        asv_id (String): Real platform identifier [identifier].
+        role (String): ``"Rover"`` or ``"Station-Keeper"`` [label].
+        n_periods (Int64): Total aligned periods for this ASV [count].
+        n_flagged_periods (Int64): Periods with ``co2_sensor_flagged == True`` [count].
+        n_single_sensor_periods (Int64): Periods with exactly one finite CO2 sensor [count].
+        max_finite_diff_ppm (Float64): Maximum finite ``|co2_1 - co2_2|`` [ppm].
+        mean_finite_diff_ppm (Float64): Mean finite ``|co2_1 - co2_2|`` [ppm].
+        mean_wind_constancy (Float64): Mean finite intra-period wind vector constancy [dimensionless, 0..1].
+        pct_on_hull (Float64): Percentage of periods on the perimeter hull [percent, 0..100].
+    """
     schema = pl.Schema(
         {
             "asv_id": pl.String,

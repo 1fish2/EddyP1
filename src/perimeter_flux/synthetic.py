@@ -72,6 +72,18 @@ _ASV_SCHEMA = pl.Schema(
         "v_wind": pl.Float64,
     }
 )
+"""Schema for synthetic raw asynchronous ASV telemetry.
+
+Fields:
+    asv_id (String): Platform identifier [identifier].
+    timestamp (Datetime[us, UTC]): Observation UTC timestamp.
+    latitude (Float64): Geodetic latitude (North positive) [deg].
+    longitude (Float64): Geodetic longitude (East positive) [deg].
+    co2_1 (Float64): Sensor 1 dry-air CO2 mole fraction [ppm].
+    co2_2 (Float64): Optional sensor 2 dry-air CO2 mole fraction [ppm].
+    u_wind (Float64): Eastward horizontal wind component (flow toward East) [m s^-1].
+    v_wind (Float64): Northward horizontal wind component (flow toward North) [m s^-1].
+"""
 
 _MET_SCHEMA = pl.Schema(
     {
@@ -81,6 +93,14 @@ _MET_SCHEMA = pl.Schema(
         "p_atm_pa": pl.Float64,
     }
 )
+"""Schema for synthetic meteorological time series.
+
+Fields:
+    timestamp (Datetime[us, UTC]): Observation UTC timestamp.
+    mblh_m (Float64): Marine Boundary Layer Height [m].
+    t_air_k (Float64): Near-surface air temperature [K].
+    p_atm_pa (Float64): Surface barometric pressure [Pa].
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,13 +108,21 @@ class ScenarioMetadata:
     """Ground-truth and expected QA characteristics for a synthetic ACPF scenario."""
 
     name: str
+    """Scenario identifier name."""
     description: str
+    """Short summary of the synthetic scenario physics and artifacts."""
     expected_cdrr_tco2_hr: float | None
+    """Expected constant true ocean CDRR [tCO2 hr^-1], or ``None`` if time-varying."""
     expected_error_bars: tuple[ErrorBar, ...]
+    """Expected ``ErrorBar`` classifications occurring in the scenario."""
     start_time: datetime
+    """Scenario start UTC timestamp."""
     n_hours: int
+    """Total scenario duration [hr]."""
     seed: int
+    """Random number generator seed used to synthesize the scenario."""
     ground_truth_hourly: pl.DataFrame | None = field(default=None, compare=False)
+    """Optional hourly ground-truth DataFrame aligned on ``period_start``."""
 
 
 def _prepare_frame(
@@ -1018,6 +1046,12 @@ _CAROUSEL_GT_SCHEMA = pl.Schema(
         "expected_cdrr_tco2_hr": pl.Float64,
     }
 )
+"""Schema for hourly ground-truth CDRR in the 3-ASV Carousel bias-drift benchmark.
+
+Fields:
+    period_start (Datetime[us, UTC]): Start timestamp of the hourly period.
+    expected_cdrr_tco2_hr (Float64): Analytical ocean CO2 uptake rate [tCO2 hr^-1].
+"""
 
 _CAROUSEL_BENCHMARK_SCHEMA = pl.Schema(
     {
@@ -1033,6 +1067,20 @@ _CAROUSEL_BENCHMARK_SCHEMA = pl.Schema(
         "wtt_lag_visible": pl.String,
     }
 )
+"""Schema for the 3-ASV Carousel bias-drift benchmark metrics DataFrame.
+
+Fields:
+    env (String): Environmental forcing case label [label].
+    bias (String): Sensor bias/drift case label [label].
+    pos (String): Positioning/rotation mode label (``p1_static``, ``p2_step120``, ``p3_cont360``) [label].
+    total_cdr_tco2 (Float64): Cumulative estimated CDR over the benchmark [tCO2].
+    cdr_err_pct (Float64): Relative cumulative CDR error vs. ground truth [percent].
+    rmse_tco2_hr (Float64): Root-mean-square error of hourly CDRR [tCO2 hr^-1].
+    mean_bias_tco2_hr (Float64): Mean signed hourly CDRR error (estimated minus truth) [tCO2 hr^-1].
+    err_vs_p1_ratio (Float64): Ratio of RMSE to the static ``p1_static`` baseline [dimensionless].
+    err_drift_slope_tco2_hr_day (Float64): Linear temporal slope of hourly CDRR error [tCO2 hr^-1 d^-1].
+    wtt_lag_visible (String): Diagnostic indicator of analytical WTT transit lag [label].
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1563,6 +1611,12 @@ _ROVER_GT_SCHEMA = pl.Schema(
         "expected_cdrr_tco2_km2_hr": pl.Float64,
     }
 )
+"""Schema for hourly areal ground-truth CDRR in the 4-ASV Rover Rendezvous benchmark.
+
+Fields:
+    period_start (Datetime[us, UTC]): Start timestamp of the hourly period.
+    expected_cdrr_tco2_km2_hr (Float64): Analytical areal ocean CO2 uptake density [tCO2 km^-2 hr^-1].
+"""
 
 _ROVER_BENCHMARK_SCHEMA = pl.Schema(
     {
@@ -1580,6 +1634,22 @@ _ROVER_BENCHMARK_SCHEMA = pl.Schema(
         "diamond_2asv_hours": pl.Int64,
     }
 )
+"""Schema for the 4-ASV Rover Rendezvous benchmark metrics DataFrame.
+
+Fields:
+    env (String): Environmental forcing case label [label].
+    bias (String): Sensor bias/drift case label [label].
+    pos (String): Positioning/calibration mode label [label].
+    cdr_err_pct (Float64): Relative cumulative areal CDR error vs. ground truth [percent].
+    areal_rmse_tco2_km2_hr (Float64): Root-mean-square error of hourly areal CDRR [tCO2 km^-2 hr^-1].
+    areal_mean_bias_tco2_km2_hr (Float64): Mean signed hourly areal CDRR error [tCO2 km^-2 hr^-1].
+    rmse_vs_p1_ratio (Float64): Ratio of areal RMSE to carousel ``p1_static`` [dimensionless].
+    rmse_vs_p2_ratio (Float64): Ratio of areal RMSE to carousel ``p2_step120`` [dimensionless].
+    valid_hours (Int64): Count of valid evaluated hourly periods [hr / count].
+    n_rendezvous (Int64): Count of detected rover rendezvous intervals [count].
+    hull_3asv_hours (Int64): Hours with a 3-ASV real convex hull [hr / count].
+    diamond_2asv_hours (Int64): Hours using 2-ASV diamond extrapolation [hr / count].
+"""
 
 
 def _rover_endpoint_dwell_pos(

@@ -55,6 +55,24 @@ RENDEZVOUS_SCHEMA = pl.Schema(
         "mean_wind_dir_diff_deg": pl.Float64,
     }
 )
+"""Schema for ``ACPFResult.rendezvous`` (sign convention: ``station_keeper - rover``).
+
+Fields:
+    station_keeper_asv_id (String): Identifier of the station-keeper ASV [identifier].
+    rover_asv_id (String): Identifier of the full-time rover ASV [identifier].
+    start_time (Datetime[us, UTC]): Start timestamp of the contiguous rendezvous interval.
+    end_time (Datetime[us, UTC]): End timestamp of the contiguous rendezvous interval.
+    duration_hours (Float64): Elapsed duration ``end_time - start_time`` [hr].
+    n_samples (Int64): Number of raw rover timestamps within ``rendezvous_max_distance_m`` [count].
+    min_distance_km (Float64): Minimum sea-level WGS 84 ECEF chord separation [km].
+    mean_distance_km (Float64): Mean sea-level WGS 84 ECEF chord separation [km].
+    mean_co2_diff_ppm (Float64): Mean reconciled dry-air CO2 difference (station-keeper minus rover) [ppm].
+    std_co2_diff_ppm (Float64): Sample std. dev. of dry-air CO2 difference during the rendezvous [ppm].
+    mean_u_wind_diff_m_s (Float64): Mean eastward wind difference (station-keeper minus rover) [m s^-1].
+    mean_v_wind_diff_m_s (Float64): Mean northward wind difference (station-keeper minus rover) [m s^-1].
+    mean_wind_speed_diff_m_s (Float64): Mean scalar wind speed difference (station-keeper minus rover) [m s^-1].
+    mean_wind_dir_diff_deg (Float64): Circular mean wind heading difference in (-180, 180] [deg].
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +80,9 @@ class SensorBiasDrift:
     """Per-ASV static CO2 calibration bias (ppm) and linear temporal drift (ppm day^-1)."""
 
     static_bias_ppm: float
+    """Static dry-air CO2 calibration offset relative to the reference [ppm]."""
     linear_drift_ppm_day: float
+    """Linear temporal dry-air CO2 calibration drift rate [ppm d^-1]."""
 
 
 def _reconcile_co2_arrays(df: pl.DataFrame) -> NDArray[np.float64]:
