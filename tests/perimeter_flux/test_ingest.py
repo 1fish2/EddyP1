@@ -126,6 +126,7 @@ class TestFetchCsvBytes:
                 "Content-Type": "text/csv; charset=utf-8",
             },
         )
+        # noinspection unresolved-references
         with (
             patch("perimeter_flux.ingest.urllib.request.urlopen", return_value=fake_resp) as mock_open,
             patch("perimeter_flux.ingest.datetime") as mock_datetime,
@@ -147,6 +148,7 @@ class TestFetchCsvBytes:
 
         raw = b"a,b\n1,2\n"
         gz = gzip.compress(raw)
+        # noinspection unresolved-references
         with patch("perimeter_flux.ingest.urllib.request.urlopen", return_value=_FakeResponse(gz)):
             result = fetch_csv_bytes("https://example.com/data.csv")
         assert result.stream.read() == raw
@@ -177,6 +179,7 @@ class TestFetchCsvBytes:
                 headers={"Content-Type": "application/gzip"},
             )
 
+        # noinspection unresolved-references
         with patch("perimeter_flux.ingest.urllib.request.urlopen", side_effect=fake_urlopen):
             result = fetch_csv_bytes("https://example.com/missing.csv")
         assert seen_urls == ["https://example.com/missing.csv", "https://example.com/missing.csv.gz"]
@@ -195,6 +198,7 @@ class TestFetchCsvBytes:
             hdrs=Message(),
             fp=None,
         )
+        # noinspection unresolved-references
         with (
             patch("perimeter_flux.ingest.urllib.request.urlopen", side_effect=err),
             pytest.raises(urllib.error.HTTPError),

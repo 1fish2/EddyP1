@@ -1,9 +1,11 @@
 """Satellite and ASV dataset ingestion, filtering, and spatio-temporal wind borrowing.
 
-Fetches predigested satellite/ASV CSV datasets (originating from F4CR/f4cr-cdrr),
-selects ASV rows matching ``^(asv[^-]*)-.*``, converts ``sounding_id`` to UTC
-timestamps, fills missing ``(u_wind, v_wind)`` pairs from the nearest valid source
-row under the mixed L2-spatial + L1-temporal metric, and writes a sorted CSV file.
+Fetches predigested satellite/ASV CSV datasets (originating from F4CR/f4cr-cdrr).
+Selects ASV rows matching ``^(asv[^-]*)-.*``, converts ``sounding_id`` to UTC
+timestamps.
+Fills missing ``(u_wind, v_wind)`` pairs from the nearest valid source
+row under the mixed L2-spatial + L1-temporal metric.
+Writes a sorted CSV file.
 """
 
 from __future__ import annotations
@@ -325,8 +327,10 @@ def transform_asv_dataset(
     2. Select rows where ``orbit`` matches ``^(asv[^-]*)-.*`` and rename group 1 to ``asv_id``.
        Raises ``ValueError`` if no rows match.
     3. For ASV rows missing finite ``u_wind`` or ``v_wind``, borrow both components as a
-       pair from the nearest source row (any row with finite timestamp, lat, lon, u_wind,
-       v_wind) minimizing ``||ECEF_q - ECEF_d||_2 + |t_hours_q - t_hours_d| * time_weight_m_per_hr``.
+       pair from the nearest source row in spacetime. Convert space to time via
+       TIME_TO_METERS_PER_HOUR, which is based on wind speed.
+       "Nearest" = Any row with finite timestamp, lat, lon, u_wind, v_wind) minimizing
+       ``||ECEF_q - ECEF_d||_2 + |t_hours_q - t_hours_d| * time_weight_m_per_hr``.
     4. Rename ``xco2`` to ``co2_1``, order columns as ``OUTPUT_COLUMNS``, and sort by
        ``("timestamp", "asv_id")``.
     """

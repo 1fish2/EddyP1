@@ -289,7 +289,7 @@ One row per discrete aggregation period covering `[t_k, t_k + Δt)`.
 | `wind_dir_delta_deg` | `Float64` | deg | Wrap-safe inter-period wind heading shift from period `k-1` to `k` in `(-180, 180]`. |
 | `wind_speed_rel_delta` | `Float64` | 1 | Relative inter-period wind speed change `(s_k - s_{k-1}) / s_k`. |
 | `mblh_rel_delta` | `Float64` | 1 | Relative inter-period MBLH change `(H_k - H_{k-1}) / H_k`. |
-| `max_co2_sensor_diff_ppm` | `Float64` | ppm | Maximum absolute dual-sensor CO₂ discrepancy `|co2_1 - co2_2|` across ASVs. |
+| `max_co2_sensor_diff_ppm` | `Float64` | ppm | Maximum absolute dual-sensor CO₂ discrepancy `\|co2_1 - co2_2\|` across ASVs. |
 | `n_co2_flagged_asvs` | `Int64` | count | Count of ASVs exceeding `max_co2_sensor_diff_ppm`. |
 | `max_asv_drift_speed_m_s` | `Float64` | m s⁻¹ | Maximum inter-period horizontal ground/drift speed across station-keepers. |
 
@@ -339,7 +339,7 @@ Per-period aligned station-keepers, pseudo-ASVs, and optional full-time rover.
 | `co2_1` | `Float64` | ppm | Period-averaged dry-air CO₂ mole fraction from sensor 1. |
 | `co2_2` | `Float64` | ppm | Period-averaged dry-air CO₂ mole fraction from optional sensor 2 (`NaN` if absent). |
 | `co2_ppm` | `Float64` | ppm | Reconciled dry-air CO₂ mole fraction (mean when both sensors finite). |
-| `co2_sensor_diff_ppm` | `Float64` | ppm | Absolute dual-sensor discrepancy `|co2_1 - co2_2|` (`NaN` for single sensor). |
+| `co2_sensor_diff_ppm` | `Float64` | ppm | Absolute dual-sensor discrepancy `\|co2_1 - co2_2\|` (`NaN` for single sensor). |
 | `co2_sensor_flagged` | `Boolean` | bool | `True` if `co2_sensor_diff_ppm > max_co2_sensor_diff_ppm`. |
 | `u_wind` | `Float64` | m s⁻¹ | Period-averaged eastward wind velocity component (flow toward East). |
 | `v_wind` | `Float64` | m s⁻¹ | Period-averaged northward wind velocity component (flow toward North). |
@@ -554,7 +554,7 @@ Per-ASV CO₂ sensor reliability summary table (real ASVs only).
 | `n_periods` | `Int64` | count | Total aligned periods for this ASV. |
 | `n_flagged_periods` | `Int64` | count | Periods with `co2_sensor_flagged == True`. |
 | `n_single_sensor_periods` | `Int64` | count | Periods with exactly one finite CO₂ sensor. |
-| `max_finite_diff_ppm` | `Float64` | ppm | Maximum finite `|co2_1 - co2_2|`. |
-| `mean_finite_diff_ppm` | `Float64` | ppm | Mean finite `|co2_1 - co2_2|`. |
+| `max_finite_diff_ppm` | `Float64` | ppm | Maximum finite `\|co2_1 - co2_2\|`. |
+| `mean_finite_diff_ppm` | `Float64` | ppm | Mean finite `\|co2_1 - co2_2\|`. |
 | `mean_wind_constancy` | `Float64` | 1 | Mean finite intra-period wind vector constancy (`0..1`). |
 | `pct_on_hull` | `Float64` | % | Percentage of periods on the perimeter hull (`0..100`). |

@@ -15,10 +15,12 @@ ecef
 elip
 ellip
 exprs
+fname
 fval
 geocenter
 gridding
 halfplanes
+lonr
 lons
 lVert
 lvert
@@ -29,6 +31,7 @@ mblhs
 mbox
 NaN
 NaNs
+nanmean
 negthinspace
 nonlag
 operatorname
